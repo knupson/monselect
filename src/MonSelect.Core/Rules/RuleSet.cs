@@ -1,4 +1,5 @@
 using MonSelect.Core.Monitors;
+using MonSelect.Core.Windows;
 
 namespace MonSelect.Core.Rules;
 
@@ -9,6 +10,22 @@ public sealed record RuleSet(
     IReadOnlyDictionary<string, MonitorAlias> Monitors,
     IReadOnlyList<Rule> Rules)
 {
+    /// <summary>
+    /// Primera versión con los rects relativos al monitor de la regla. Hasta la
+    /// 1 inclusive estaban en coordenadas del escritorio, que se rompen cuando
+    /// Windows reacomoda el origen de un panel.
+    /// </summary>
+    public const int MonitorRelativeRectVersion = 2;
+
+    /// <summary>
+    /// En qué coordenadas hay que leer los <c>rect</c> de estas reglas. Vive
+    /// acá y no en el motor para que haya un solo lugar que ate versión de
+    /// archivo con semántica de rect. Ver <see cref="RectSpace"/>.
+    /// </summary>
+    public RectSpace RectSpace => Version >= MonitorRelativeRectVersion
+        ? RectSpace.Monitor
+        : RectSpace.Desktop;
+
     public static readonly RuleSet Empty = new(
         1,
         new Dictionary<string, MonitorAlias>(),

@@ -6,6 +6,12 @@ namespace MonSelect.Core.Tests;
 
 public class WindowToRuleTests
 {
+    /// <summary>Bounds del monitor 'benq' del layout de FakeMonitorSystem.</summary>
+    private static readonly Rect Benq = Rect.FromLtrb(3000, 0, 4920, 1080);
+
+    /// <summary>El panel vertical, con su origen en Y negativo.</summary>
+    private static readonly Rect Vertical = Rect.FromLtrb(1920, -842, 3000, 1078);
+
     // El command line crudo, como lo devuelve el PEB (ProcessQuery.GetCommandLine):
     // el ejecutable primero — acá entre comillas, como Windows lo arma cuando el
     // path tiene espacios — y recién después los argumentos.
@@ -25,7 +31,7 @@ public class WindowToRuleTests
     public void Matches_on_exe_and_class_by_default()
     {
         var rule = WindowToRule.Convert(
-            MakeWindow(), Rect.FromLtrb(3000, 0, 4920, 1080), "benq", "RustDesk",
+            MakeWindow(), Rect.FromLtrb(3000, 0, 4920, 1080), Benq, "benq", "RustDesk",
             includeCommandLine: false, includeTitle: false);
 
         Assert.Equal(@"C:\Program Files\RustDesk\rustdesk.exe", rule.Match.Exe);
@@ -38,7 +44,7 @@ public class WindowToRuleTests
     public void Command_line_captures_only_the_arguments_not_the_quoted_exe_when_asked()
     {
         var rule = WindowToRule.Convert(
-            MakeWindow(), Rect.FromLtrb(3000, 0, 4920, 1080), "benq", "RustDesk",
+            MakeWindow(), Rect.FromLtrb(3000, 0, 4920, 1080), Benq, "benq", "RustDesk",
             includeCommandLine: true, includeTitle: false);
 
         Assert.Equal("--connect 123456789", rule.Match.CommandLine);
@@ -53,7 +59,7 @@ public class WindowToRuleTests
         };
 
         var rule = WindowToRule.Convert(
-            window, Rect.FromLtrb(3000, 0, 4920, 1080), "benq", "n",
+            window, Rect.FromLtrb(3000, 0, 4920, 1080), Benq, "benq", "n",
             includeCommandLine: true, includeTitle: false);
 
         Assert.Null(rule.Match.CommandLine);
@@ -63,7 +69,7 @@ public class WindowToRuleTests
     public void A_command_line_override_is_used_verbatim_instead_of_the_derived_arguments()
     {
         var rule = WindowToRule.Convert(
-            MakeWindow(), Rect.FromLtrb(3000, 0, 4920, 1080), "benq", "n",
+            MakeWindow(), Rect.FromLtrb(3000, 0, 4920, 1080), Benq, "benq", "n",
             includeCommandLine: true, includeTitle: false, commandLineArguments: "--headless");
 
         Assert.Equal("--headless", rule.Match.CommandLine);
@@ -77,7 +83,7 @@ public class WindowToRuleTests
         var window = MakeWindow() with { Title = "JDownloader 2 - ¡Actualizaciones Disponibles!" };
 
         var rule = WindowToRule.Convert(
-            window, Rect.FromLtrb(3000, 0, 4920, 1080), "benq", "n",
+            window, Rect.FromLtrb(3000, 0, 4920, 1080), Benq, "benq", "n",
             includeCommandLine: false, includeTitle: true);
 
         Assert.Equal("JDownloader", rule.Match.Title);
@@ -95,7 +101,7 @@ public class WindowToRuleTests
         var window = MakeWindow() with { Title = "Weird [Title] (with) special.chars" };
 
         var rule = WindowToRule.Convert(
-            window, Rect.FromLtrb(3000, 0, 4920, 1080), "benq", "n",
+            window, Rect.FromLtrb(3000, 0, 4920, 1080), Benq, "benq", "n",
             includeCommandLine: false, includeTitle: true);
 
         // La parte estable es sólo "Weird" (letras hasta el primer no-letra);
@@ -116,7 +122,7 @@ public class WindowToRuleTests
     public void A_title_override_is_used_verbatim_instead_of_the_derived_regex()
     {
         var rule = WindowToRule.Convert(
-            MakeWindow(), Rect.FromLtrb(3000, 0, 4920, 1080), "benq", "n",
+            MakeWindow(), Rect.FromLtrb(3000, 0, 4920, 1080), Benq, "benq", "n",
             includeCommandLine: false, includeTitle: true, titleRegex: "^WK-EJEMPLO-01.*");
 
         Assert.Equal("^WK-EJEMPLO-01.*", rule.Match.Title);
@@ -126,7 +132,7 @@ public class WindowToRuleTests
     public void The_alias_and_state_are_taken_from_the_window()
     {
         var rule = WindowToRule.Convert(
-            MakeWindow(WindowState.Maximized), Rect.FromLtrb(3000, 0, 4920, 1080), "benq", "n",
+            MakeWindow(WindowState.Maximized), Rect.FromLtrb(3000, 0, 4920, 1080), Benq, "benq", "n",
             includeCommandLine: false, includeTitle: false);
 
         Assert.Equal(new[] { "benq" }, rule.Place.MonitorAliases);
@@ -139,8 +145,39 @@ public class WindowToRuleTests
         var visible = Rect.FromLtrb(3057, 253, 4486, 857);
 
         var rule = WindowToRule.Convert(
-            MakeWindow(WindowState.Normal), visible, "benq", "n",
+            MakeWindow(WindowState.Normal), visible, Benq, "benq", "n",
             includeCommandLine: false, includeTitle: false);
+
+        // Relativo al origen del monitor (3000,0): 3057-3000 = 57.
+        Assert.Equal(Rect.FromLtrb(57, 253, 1486, 857), rule.Place.Rect);
+    }
+
+    // --- El rect se guarda relativo al monitor donde se capturó. Guardarlo en
+    // coordenadas del escritorio lo ataba a la disposición de ese momento: el
+    // 2026-09-10 un cambio de driver corrió el panel vertical del dueño 4px y
+    // sus tres reglas quedaron con una franja de escritorio a la vista.
+
+    [Fact]
+    public void The_captured_rect_is_stored_relative_to_the_monitor_it_was_captured_on()
+    {
+        // Ventana pegada al borde superior del panel vertical.
+        var visible = Rect.FromLtrb(1920, -842, 3000, 102);
+
+        var rule = WindowToRule.Convert(
+            MakeWindow(WindowState.Normal), visible, Vertical, "vertical", "n",
+            includeCommandLine: false, includeTitle: false);
+
+        Assert.Equal(Rect.FromLtrb(0, 0, 1080, 944), rule.Place.Rect);
+    }
+
+    [Fact]
+    public void A_rect_captured_on_a_monitor_at_the_desktop_origin_is_unchanged()
+    {
+        var visible = Rect.FromLtrb(100, 100, 900, 700);
+
+        var rule = WindowToRule.Convert(
+            MakeWindow(WindowState.Normal), visible, Rect.FromLtrb(0, 0, 1920, 1080),
+            "primary", "n", includeCommandLine: false, includeTitle: false);
 
         Assert.Equal(visible, rule.Place.Rect);
     }
@@ -152,7 +189,7 @@ public class WindowToRuleTests
     public void Only_normal_windows_carry_an_explicit_rect(WindowState state)
     {
         var rule = WindowToRule.Convert(
-            MakeWindow(state), Rect.FromLtrb(3057, 253, 4486, 857), "benq", "n",
+            MakeWindow(state), Rect.FromLtrb(3057, 253, 4486, 857), Benq, "benq", "n",
             includeCommandLine: false, includeTitle: false);
 
         Assert.Null(rule.Place.Rect);
@@ -162,7 +199,7 @@ public class WindowToRuleTests
     public void The_rule_name_comes_from_the_caller_not_the_window_title()
     {
         var rule = WindowToRule.Convert(
-            MakeWindow(), Rect.FromLtrb(3000, 0, 4920, 1080), "benq", "RustDesk EJEMPLO-01",
+            MakeWindow(), Rect.FromLtrb(3000, 0, 4920, 1080), Benq, "benq", "RustDesk EJEMPLO-01",
             includeCommandLine: false, includeTitle: false);
 
         Assert.Equal("RustDesk EJEMPLO-01", rule.Name);
@@ -180,32 +217,34 @@ public class WindowToRuleTests
         var captured = Rect.FromLtrb(1919, -843, 3001, 103); // lo que se ve, borde incluido
 
         var rule = WindowToRule.Convert(
-            MakeWindow(), captured, "benq", "n",
+            MakeWindow(), captured, Vertical, "vertical", "n",
             includeCommandLine: false, includeTitle: false, bleed: 1);
 
-        Assert.Equal(Rect.FromLtrb(1920, -842, 3000, 102), rule.Place.Rect);
+        // Encogido 1px por lado y llevado al origen del panel (1920,-842).
+        Assert.Equal(Rect.FromLtrb(0, 0, 1080, 944), rule.Place.Rect);
     }
 
     [Fact]
     public void The_measured_bleed_is_recorded_explicitly_on_the_rule_not_as_auto()
     {
         var rule = WindowToRule.Convert(
-            MakeWindow(), Rect.FromLtrb(3000, 0, 4920, 1080), "benq", "n",
+            MakeWindow(), Rect.FromLtrb(3000, 0, 4920, 1080), Benq, "benq", "n",
             includeCommandLine: false, includeTitle: false, bleed: 2);
 
         Assert.Equal(2, rule.Bleed);
     }
 
     [Fact]
-    public void Zero_bleed_leaves_the_captured_rect_untouched()
+    public void Zero_bleed_does_not_shrink_the_captured_rect()
     {
         var captured = Rect.FromLtrb(3000, 0, 4920, 1080);
 
         var rule = WindowToRule.Convert(
-            MakeWindow(), captured, "benq", "n",
+            MakeWindow(), captured, Benq, "benq", "n",
             includeCommandLine: false, includeTitle: false, bleed: 0);
 
-        Assert.Equal(captured, rule.Place.Rect);
+        // El monitor entero, sin encoger: relativo al origen es (0,0)-(1920,1080).
+        Assert.Equal(Rect.FromLtrb(0, 0, 1920, 1080), rule.Place.Rect);
         Assert.Equal(0, rule.Bleed);
     }
 
@@ -213,7 +252,7 @@ public class WindowToRuleTests
     public void An_unresolved_monitor_alias_throws_instead_of_writing_a_broken_rule()
     {
         Assert.Throws<ArgumentException>(() => WindowToRule.Convert(
-            MakeWindow(), Rect.FromLtrb(3000, 0, 4920, 1080), monitorAlias: "",
+            MakeWindow(), Rect.FromLtrb(3000, 0, 4920, 1080), Benq, monitorAlias: "",
             ruleName: "n", includeCommandLine: false, includeTitle: false));
     }
 }

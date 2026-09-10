@@ -49,11 +49,31 @@ public static class RuleMatcher
         return true;
     }
 
-    /// <summary>Compara paths normalizando separadores y sin distinguir mayúsculas.</summary>
+    /// <summary>
+    /// Igualdad de path por defecto, normalizando separadores y sin distinguir
+    /// mayúsculas; regex si el patrón viene envuelto entre barras, igual que
+    /// <see cref="TextMatches"/>.
+    /// </summary>
+    /// <remarks>
+    /// El regex existe por las aplicaciones que se actualizan solas: Discord
+    /// vive en <c>AppData\Local\Discord\app-1.0.9256\Discord.exe</c> y Claude
+    /// Desktop en <c>WindowsApps\Claude_1.49585.0.0_x64__...</c>, con lo que un
+    /// path exacto deja de existir en el próximo update y la regla muere en
+    /// silencio. Con <c>exe: /\\Discord\\app-[\d.]+\\Discord\.exe$/</c> la
+    /// regla sobrevive.
+    ///
+    /// El regex se evalúa contra el path tal como lo reporta Windows, o sea con
+    /// barras invertidas y sin normalizar: el patrón lo escribe una persona y
+    /// tiene que poder anclar lo que ve en <c>--diagnose</c>. Se ignoran
+    /// mayúsculas, como en la comparación literal.
+    /// </remarks>
     private static bool ExeMatches(string pattern, string? actual)
     {
         if (actual is null)
             return false;
+
+        if (AsRegex(pattern) is { } regex)
+            return RegexMatches(regex, actual, ignoreCase: true);
 
         return string.Equals(Normalise(pattern), Normalise(actual), StringComparison.OrdinalIgnoreCase);
 
@@ -66,24 +86,39 @@ public static class RuleMatcher
         if (actual is null)
             return false;
 
-        if (pattern.Length >= 2 && pattern[0] == '/' && pattern[^1] == '/')
-            return RegexMatches(pattern[1..^1], actual);
+        if (AsRegex(pattern) is { } regex)
+            return RegexMatches(regex, actual);
 
         return actual.Contains(pattern, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
+    /// El contenido del patrón si viene envuelto entre barras, o null si es
+    /// texto literal. "//" no cuenta: un regex vacío matchearía cualquier
+    /// ventana del escritorio, y es mucho más probable que sea un dedazo que un
+    /// "cualquier programa" escrito a propósito.
+    /// </summary>
+    private static string? AsRegex(string pattern)
+        => pattern.Length > 2 && pattern[0] == '/' && pattern[^1] == '/'
+            ? pattern[1..^1]
+            : null;
+
+    /// <summary>
     /// Un regex inválido no matchea en vez de tirar excepción: la config la
     /// escribe una persona a mano y no puede tumbar el servicio.
     /// </summary>
-    private static bool RegexMatches(string pattern, string? actual)
+    private static bool RegexMatches(string pattern, string? actual, bool ignoreCase = false)
     {
         if (actual is null)
             return false;
 
+        var options = ignoreCase
+            ? RegexOptions.CultureInvariant | RegexOptions.IgnoreCase
+            : RegexOptions.CultureInvariant;
+
         try
         {
-            return Regex.IsMatch(actual, pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+            return Regex.IsMatch(actual, pattern, options, TimeSpan.FromMilliseconds(100));
         }
         catch (ArgumentException)
         {

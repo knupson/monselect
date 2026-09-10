@@ -49,6 +49,87 @@ public class RuleMatcherTests
         Assert.False(RuleMatcher.Matches(rule, RustDesk()));
     }
 
+    // --- exe entre barras = regex. Existe porque las apps que se actualizan
+    // solas viven en una carpeta con la versión adentro (Discord en
+    // AppData\Local\Discord\app-1.0.9256, Claude Desktop en
+    // WindowsApps\Claude_1.49585.0.0_x64__...) y con igualdad exacta la regla
+    // se rompe en el próximo update: el 2026-09-10 las reglas de Discord y de
+    // claude del dueño estaban muertas por eso, apuntando a versiones que ya
+    // no existían en el disco.
+
+    private static WindowInfo Discord(string version = "1.0.9256")
+        => RustDesk(
+            exe: $@"C:\Users\KnuPwns\AppData\Local\Discord\app-{version}\Discord.exe",
+            cmdline: $@"""C:\Users\KnuPwns\AppData\Local\Discord\app-{version}\Discord.exe"" ",
+            className: "Chrome_WidgetWin_1",
+            title: "Amigos - Discord");
+
+    [Fact]
+    public void Exe_wrapped_in_slashes_is_a_regex()
+    {
+        var rule = RuleWith("discord", new MatchCriteria(
+            Exe: @"/\\Discord\\app-[\d.]+\\Discord\.exe$/"));
+
+        Assert.True(RuleMatcher.Matches(rule, Discord()));
+    }
+
+    [Fact]
+    public void An_exe_regex_keeps_matching_after_the_app_updates_itself()
+    {
+        var rule = RuleWith("discord", new MatchCriteria(
+            Exe: @"/\\Discord\\app-[\d.]+\\Discord\.exe$/"));
+
+        Assert.True(RuleMatcher.Matches(rule, Discord("1.0.9255")));
+        Assert.True(RuleMatcher.Matches(rule, Discord("1.0.9256")));
+        Assert.True(RuleMatcher.Matches(rule, Discord("2.1.0")));
+    }
+
+    [Fact]
+    public void An_exe_regex_that_does_not_match_rejects_the_window()
+    {
+        var rule = RuleWith("discord", new MatchCriteria(Exe: @"/\\Slack\\app-[\d.]+\\slack\.exe$/"));
+
+        Assert.False(RuleMatcher.Matches(rule, Discord()));
+    }
+
+    [Fact]
+    public void An_exe_regex_ignores_case_like_a_plain_exe_path_does()
+    {
+        var rule = RuleWith("discord", new MatchCriteria(Exe: @"/\\discord\\APP-[\d.]+\\DISCORD\.exe$/"));
+
+        Assert.True(RuleMatcher.Matches(rule, Discord()));
+    }
+
+    [Fact]
+    public void An_invalid_exe_regex_matches_nothing_instead_of_throwing()
+    {
+        // La config la escribe una persona a mano: un paréntesis sin cerrar no
+        // puede tumbar el motor de colocación.
+        var rule = RuleWith("roto", new MatchCriteria(Exe: @"/\\Discord\\app-([\d.]+/"));
+
+        Assert.False(RuleMatcher.Matches(rule, Discord()));
+    }
+
+    [Fact]
+    public void An_empty_exe_regex_is_not_a_wildcard()
+    {
+        // "//" es más probable que sea un dedazo que un "cualquier programa";
+        // una regla que matchea todo mandaría cada ventana del escritorio al
+        // mismo monitor.
+        Assert.False(RuleMatcher.Matches(RuleWith("vacio", new MatchCriteria(Exe: "//")), Discord()));
+    }
+
+    [Fact]
+    public void A_plain_exe_path_is_never_read_as_a_regex()
+    {
+        // Un path literal con metacaracteres de regex adentro (los paréntesis
+        // de "Program Files (x86)") tiene que seguir comparándose como texto.
+        var window = RustDesk(exe: @"C:\Program Files (x86)\Foo\foo.exe");
+        var rule = RuleWith("literal", new MatchCriteria(Exe: @"C:\Program Files (x86)\Foo\foo.exe"));
+
+        Assert.True(RuleMatcher.Matches(rule, window));
+    }
+
     [Fact]
     public void Cmdline_matches_as_a_substring_by_default()
     {

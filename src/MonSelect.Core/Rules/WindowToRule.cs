@@ -55,6 +55,7 @@ public static class WindowToRule
     public static Rule Convert(
         WindowInfo window,
         Rect visibleBounds,
+        Rect monitorBounds,
         string monitorAlias,
         string ruleName,
         bool includeCommandLine,
@@ -75,11 +76,28 @@ public static class WindowToRule
             Title: includeTitle ? (titleRegex ?? DefaultTitleRegex(window.Title)) : null,
             Aumid: null);
 
-        Rect? rect = window.CurrentState == WindowState.Normal ? Shrink(visibleBounds, bleed) : null;
+        Rect? rect = window.CurrentState == WindowState.Normal
+            ? ToMonitorSpace(Shrink(visibleBounds, bleed), monitorBounds)
+            : null;
         var place = new RulePlacement(new[] { monitorAlias }, window.CurrentState, rect);
 
         return new Rule(ruleName, match, place, Bleed: bleed);
     }
+
+    /// <summary>
+    /// Lleva el rect capturado a coordenadas del monitor donde se capturó, que
+    /// es el espacio en el que se guardan los rects desde
+    /// <c>version: <see cref="RuleSet.MonitorRelativeRectVersion"/></c>. Ver
+    /// <see cref="Windows.RectSpace"/>: guardarlo en coordenadas del escritorio
+    /// lo ataba a la disposición de monitores de ese momento, y Windows la
+    /// reacomoda sola.
+    /// </summary>
+    private static Rect ToMonitorSpace(Rect rect, Rect monitorBounds)
+        => Rect.FromLtrb(
+            rect.Left - monitorBounds.Left,
+            rect.Top - monitorBounds.Top,
+            rect.Right - monitorBounds.Left,
+            rect.Bottom - monitorBounds.Top);
 
     /// <summary>Inverso de <see cref="Windows.WindowPlacer.ExpandForBleed"/>.</summary>
     private static Rect Shrink(Rect rect, int bleed)

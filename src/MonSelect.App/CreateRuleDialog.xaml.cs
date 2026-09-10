@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using MonSelect.Core.Monitors;
 using MonSelect.Core.Rules;
 using MessageBox = System.Windows.MessageBox;
 
@@ -14,6 +15,12 @@ internal partial class CreateRuleDialog : Window
 {
     private readonly OpenWindowRow _row;
     private readonly string _monitorAlias;
+
+    /// <summary>
+    /// El monitor donde quedó la ventana. El rect de la regla se guarda
+    /// relativo a su origen, así que hace falta acá y no sólo el alias.
+    /// </summary>
+    private readonly MonitorInfo _monitor;
     private readonly bool _includeCommandLine;
     private readonly bool _includeTitle;
 
@@ -29,9 +36,15 @@ internal partial class CreateRuleDialog : Window
     public Rule? Result { get; private set; }
 
     public CreateRuleDialog(
-        OpenWindowRow row, string monitorAlias, bool includeCommandLine, bool includeTitle, int bleed = 0)
+        OpenWindowRow row,
+        MonitorInfo monitor,
+        string monitorAlias,
+        bool includeCommandLine,
+        bool includeTitle,
+        int bleed = 0)
     {
         _row = row;
+        _monitor = monitor;
         _monitorAlias = monitorAlias;
         _includeCommandLine = includeCommandLine;
         _includeTitle = includeTitle;
@@ -121,7 +134,8 @@ internal partial class CreateRuleDialog : Window
         try
         {
             var rule = WindowToRule.Convert(
-                _row.Info, _row.VisibleBounds, _monitorAlias, name, includeCommandLine, includeTitle,
+                _row.Info, _row.VisibleBounds, _monitor.Bounds, _monitorAlias, name,
+                includeCommandLine, includeTitle,
                 titleRegex: titleOverride, commandLineArguments: cmdlineOverride, bleed: _bleed);
             Result = rule;
             YamlPreview.Text = YamlStore.RenderRule(rule);

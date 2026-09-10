@@ -143,6 +143,57 @@ public class PlacementCalculatorTests
         Assert.Equal(FakeMonitorSystem.Right.WorkArea, result.ExpectedBounds);
     }
 
+    // --- Espacio del rect. Un rect guardado en coordenadas del escritorio se
+    // rompe cuando Windows reacomoda el origen de un panel: el 2026-09-10, un
+    // cambio de driver corrió el monitor vertical del dueño 4px y sus tres
+    // reglas dejaron una franja de escritorio a la vista. El rect de una regla
+    // pertenece al monitor que la regla nombra, así que se guarda relativo al
+    // origen de ese monitor y sobrevive a que el panel se mueva.
+
+    [Fact]
+    public void A_monitor_relative_rect_is_translated_by_the_monitor_origin()
+    {
+        var target = FakeMonitorSystem.Vertical; // (1920,-842)-(3000,1078)
+        var wanted = Rect.FromLtrb(0, 0, 1080, 944);
+
+        var result = PlacementCalculator.Compute(
+            target, WindowState.Normal, wanted, Current, RectSpace.Monitor);
+
+        Assert.Equal(Rect.FromLtrb(1920, -842, 3000, 102), result.ExpectedBounds);
+        Assert.Equal(Rect.FromLtrb(1920, -842, 3000, 102), result.NormalPosition);
+    }
+
+    [Fact]
+    public void A_monitor_relative_rect_follows_the_panel_when_it_moves()
+    {
+        // El mismo rect relativo, con el panel corrido 4px hacia arriba: el
+        // resultado se corre con él en vez de dejar la franja a la vista.
+        var moved = FakeMonitorSystem.Vertical with
+        {
+            Bounds = Rect.FromLtrb(1920, -846, 3000, 1074),
+            WorkArea = Rect.FromLtrb(1920, -846, 3000, 1042),
+        };
+        var wanted = Rect.FromLtrb(0, 0, 1080, 944);
+
+        var result = PlacementCalculator.Compute(
+            moved, WindowState.Normal, wanted, Current, RectSpace.Monitor);
+
+        Assert.Equal(Rect.FromLtrb(1920, -846, 3000, 98), result.ExpectedBounds);
+    }
+
+    [Fact]
+    public void A_desktop_rect_is_still_used_verbatim()
+    {
+        // Semántica de los archivos version 1, que se sigue respetando hasta
+        // que la migración pueda convertirlos.
+        var wanted = Rect.FromLtrb(3100, 50, 4000, 800);
+
+        var result = PlacementCalculator.Compute(
+            FakeMonitorSystem.Right, WindowState.Normal, wanted, Current, RectSpace.Desktop);
+
+        Assert.Equal(wanted, result.ExpectedBounds);
+    }
+
     [Fact]
     public void The_computation_is_deterministic()
     {

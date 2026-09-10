@@ -51,13 +51,22 @@ Cada regla combina los criterios que definas. Todos son opcionales y se aplican 
 
 Los tres primeros no cambian mientras el proceso viva. El título sí cambia — notificaciones, nombres de archivo, banners — así que la captura no lo incluye salvo que se lo pidas.
 
+`exe` compara el path completo; `class` también es exacto. `cmdline` y `title` matchean por substring, y los tres menos `class` aceptan una expresión regular si el valor viene envuelto entre barras:
+
+```yaml
+match:
+  exe: /\\Discord\\app-[\d.]+\\Discord\.exe$/
+```
+
+Eso hace falta para las aplicaciones que se autoactualizan, porque guardan la versión en el path: Discord vive en `AppData\Local\Discord\app-1.0.9256\`, Claude Desktop y WhatsApp en `WindowsApps\Nombre_1.2.3.0_x64__…`. Con el path exacto, la regla se rompe sola en el próximo update de esa aplicación. El regex se evalúa contra el path como lo muestra `--diagnose`, con barras invertidas.
+
 Cuando varias reglas matchean, gana la primera del archivo. Sin puntajes ni desempates: el orden lo decidís vos y se ve en la pestaña *Reglas*.
 
 ## Estados
 
 | Estado | Resultado |
 |---|---|
-| `normal` | Rect exacto, en coordenadas visibles |
+| `normal` | Rect exacto, en coordenadas visibles y relativas al monitor |
 | `maximized` | Maximizada respetando la taskbar |
 | `minimized` | Arranca minimizada |
 | `borderless` | Sin bordes, cubriendo el monitor completo, tapando la taskbar |
@@ -69,19 +78,27 @@ Cuando varias reglas matchean, gana la primera del archivo. Sin puntajes ni dese
 `%APPDATA%\MonSelect\rules.yaml`. Se puede editar a mano y se recarga sola al guardar. Si tiene un error de sintaxis, las reglas anteriores siguen en vigor y el error aparece en la ventana.
 
 ```yaml
+version: 2
+
 rules:
   - name: "Discord"
     match:
-      exe: "C:/Users/vos/AppData/Local/Discord/app-1.0.9255/Discord.exe"
+      exe: /\\Discord\\app-[\d.]+\\Discord\.exe$/
       title: "Discord$"
     place:
       monitor: display3
       state: normal
-      rect: [1920, -842, 3000, 102]
+      rect: [0, 0, 1080, 944]
     bleed: 1
 ```
 
+El `rect` va en coordenadas **del monitor de la regla**, no del escritorio: `[0, 0, 1080, 944]` es la franja de arriba de ese monitor, mida lo que mida el resto y esté donde esté el monitor. Windows reacomoda el origen de las pantallas por su cuenta — al cambiar el driver de video, al conectar o desconectar algo — y un rect en coordenadas del escritorio se queda con los números de la disposición anterior: la ventana aparece corrida unos píxeles y deja ver el fondo de escritorio en el borde.
+
+Un archivo `version: 1` (los que escribió MonSelect antes de esto) tiene los rect en coordenadas del escritorio. Se convierten solos en el próximo arranque, sin mover ninguna ventana, y el archivo pasa a `version: 2`; la conversión queda en el log. Si en ese momento falta un monitor que alguna regla nombra, se espera al arranque siguiente: convertir sin conocer el origen de esa pantalla pondría la ventana en el lugar equivocado cuando vuelva.
+
 Los monitores se referencian por alias. El bloque `monitors:` se genera solo en el primer arranque, con un identificador estable por pantalla — no el índice, que Windows reasigna al reconectar.
+
+Ese identificador lleva adentro un tramo que Windows reescribe al reinstalar el driver de video o al cambiar la GPU. MonSelect reconoce igual a cada pantalla por su panel y su salida del adaptador, y actualiza los identificadores viejos de `rules.yaml` en el próximo arranque, dejando la línea en el log. Las reglas siguen funcionando; no hay que reescribirlas. Lo que sí puede quedar viejo es el `label`, que se genera con el número de `DISPLAY` — es texto para leer, no afecta a dónde va la ventana.
 
 ### `bleed`
 

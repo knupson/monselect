@@ -187,7 +187,10 @@ internal partial class GuiWindow : Window
         var monitor = _bootstrap.MonitorSystem.GetMonitorForRect(row.Info.Bounds);
         var alias = monitor is null ? null : set.AliasFor(monitor.Id);
 
-        if (alias is null)
+        // monitor va en la condición además de alias — que ya implica que no es
+        // null — para que el compilador lo sepa: la regla necesita sus bounds,
+        // no sólo el nombre, porque el rect se guarda relativo a su origen.
+        if (monitor is null || alias is null)
         {
             MessageBox.Show(this,
                 "El monitor donde quedó esta ventana no tiene alias en el bloque monitors: de rules.yaml. " +
@@ -204,7 +207,8 @@ internal partial class GuiWindow : Window
         var bleed = _bootstrap.WindowSystem.MeasureContentInset(row.Handle);
 
         var dialog = new CreateRuleDialog(
-            row, alias, IncludeCmdlineCheck.IsChecked == true, IncludeTitleCheck.IsChecked == true, bleed)
+            row, monitor, alias,
+            IncludeCmdlineCheck.IsChecked == true, IncludeTitleCheck.IsChecked == true, bleed)
         {
             Owner = this,
         };

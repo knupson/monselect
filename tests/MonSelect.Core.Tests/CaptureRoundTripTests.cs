@@ -1,3 +1,4 @@
+using MonSelect.Core.Monitors;
 using MonSelect.Core.Rules;
 using MonSelect.Core.Tests.Fakes;
 using MonSelect.Core.Win32;
@@ -16,6 +17,15 @@ namespace MonSelect.Core.Tests;
 public class CaptureRoundTripTests : IDisposable
 {
     private const nint Hwnd = 777;
+
+    /// <summary>
+    /// El panel vertical del layout de FakeMonitorSystem, (1920,-842)-(3000,1078):
+    /// el monitor sobre el que se captura en este test. Hace falta porque el rect
+    /// de una regla se guarda relativo al origen de su monitor.
+    /// </summary>
+    private static readonly MonitorInfo PanelInfo = FakeMonitorSystem.Vertical;
+
+    private static Rect Panel => PanelInfo.Bounds;
 
     private readonly DirectoryInfo _dir = Directory.CreateTempSubdirectory("monselect-capture");
     private readonly FakeWindowSystem _system = new();
@@ -51,14 +61,16 @@ public class CaptureRoundTripTests : IDisposable
             Hwnd, 100, @"C:\apps\whatsapp.exe", null, "WinUIDesktopWin32WindowClass", "WhatsApp", null,
             _system.GetBounds(Hwnd), WindowState.Normal);
         var rule = WindowToRule.Convert(
-            window, visibleAtCapture, "display3", "WhatsApp",
+            window, visibleAtCapture, Panel, "display3", "WhatsApp",
             includeCommandLine: false, includeTitle: false, bleed: bleed);
 
         // 2. Aplicar: PlacementCalculator no hace más que pasar el rect de la
         // regla; WindowPlacer expande por el bleed grabado y convierte al
         // rect externo con el marco DWM ACTUAL de la ventana.
-        var target = new TargetPlacement(
-            ShowCommand.Normal, rule.Place.Rect!.Value, StripBorders: false, ExpectedBounds: rule.Place.Rect!.Value);
+        // El rect de la regla es relativo al panel; el motor lo lleva a
+        // coordenadas del escritorio con PlacementCalculator antes de aplicar.
+        var target = PlacementCalculator.Compute(
+            PanelInfo, WindowState.Normal, rule.Place.Rect, _system.GetBounds(Hwnd), RectSpace.Monitor);
         _placer.Apply(Hwnd, processId: 100, processStartTicks: 1, target, rule.Bleed ?? 0);
 
         // 3. La ventana tiene que haber quedado exactamente donde estaba capturada.

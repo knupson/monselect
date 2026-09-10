@@ -8,6 +8,24 @@ namespace MonSelect.Core.Windows;
 /// SetWindowPlacement. Puro y sin efectos: es la aritmética que más fácil se
 /// equivoca y la que más barato sale testear.
 /// </summary>
+/// <summary>En qué coordenadas está escrito el rect de una regla.</summary>
+public enum RectSpace
+{
+    /// <summary>
+    /// Coordenadas del escritorio virtual, como las escribían los archivos
+    /// <c>version: 1</c>. Se rompe cuando Windows reacomoda el origen de un
+    /// panel: el rect se queda donde estaba y el monitor se movió.
+    /// </summary>
+    Desktop,
+
+    /// <summary>
+    /// Offset desde el origen del monitor que nombra la regla. Es el espacio de
+    /// los archivos <c>version: 2</c> en adelante: el rect pertenece a ese
+    /// monitor, así que se mueve con él.
+    /// </summary>
+    Monitor,
+}
+
 public static class PlacementCalculator
 {
     /// <summary>
@@ -18,12 +36,22 @@ public static class PlacementCalculator
     /// </summary>
     public static readonly bool WorkspaceOffsetApplies = false;
 
+    /// <param name="rectSpace">
+    /// En qué coordenadas viene <paramref name="explicitRect"/>. El default es
+    /// <see cref="RectSpace.Desktop"/> porque es la semántica de los archivos
+    /// <c>version: 1</c>, que se sigue respetando hasta que la migración los
+    /// convierta; <see cref="Engine.RuleEngine"/> lo pasa según la versión del
+    /// <see cref="Rules.RuleSet"/> que tiene cargado.
+    /// </param>
     public static TargetPlacement Compute(
         MonitorInfo monitor,
         WindowState state,
         Rect? explicitRect,
-        Rect currentBounds)
+        Rect currentBounds,
+        RectSpace rectSpace = RectSpace.Desktop)
     {
+        explicitRect = ToDesktopSpace(explicitRect, monitor, rectSpace);
+
         return state switch
         {
             WindowState.Borderless => new TargetPlacement(
@@ -64,6 +92,21 @@ public static class PlacementCalculator
             ToPlacementSpace(rect, monitor),
             StripBorders: false,
             ExpectedBounds: rect);
+    }
+
+    /// <summary>
+    /// Lleva el rect de la regla a coordenadas del escritorio, que es lo único
+    /// que entiende Win32. Un rect relativo se suma al origen del monitor
+    /// destino; uno del escritorio ya está donde tiene que estar.
+    /// </summary>
+    private static Rect? ToDesktopSpace(Rect? rect, MonitorInfo monitor, RectSpace space)
+    {
+        if (rect is not { } r || space == RectSpace.Desktop)
+            return rect;
+
+        var dx = monitor.Bounds.Left;
+        var dy = monitor.Bounds.Top;
+        return Rect.FromLtrb(r.Left + dx, r.Top + dy, r.Right + dx, r.Bottom + dy);
     }
 
     /// <summary>

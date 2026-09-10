@@ -46,6 +46,16 @@ public class ConfigSeedTests
     }
 
     [Fact]
+    public void A_fresh_config_is_born_with_monitor_relative_rects()
+    {
+        // Un archivo nuevo no tiene nada que migrar: nace en la versión que
+        // guarda los rect relativos al monitor de cada regla.
+        Assert.Equal(
+            RuleSet.MonitorRelativeRectVersion,
+            ConfigSeed.Seed(new FakeMonitorSystem().GetMonitors()).Version);
+    }
+
+    [Fact]
     public void Seeding_with_no_monitors_yields_an_empty_set()
     {
         var set = ConfigSeed.Seed(Array.Empty<MonSelect.Core.Monitors.MonitorInfo>());

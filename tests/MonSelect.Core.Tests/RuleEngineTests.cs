@@ -170,6 +170,32 @@ public class RuleEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task A_stale_monitor_path_still_places_the_window_and_says_so_in_the_log()
+    {
+        // Reinstalar el driver de video reescribe la device-instance del
+        // adaptador dentro del path, y el path guardado en rules.yaml queda
+        // viejo. La regla tiene que seguir funcionando, y el log tiene que
+        // decir por qué escalón entró en vez de fingir que fue exacto.
+        var stale = new Dictionary<string, MonitorAlias>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["benq"] = new(
+                FakeMonitorSystem.Right.Id.DevicePath.Replace("1&aaaa&0", "7&14843091&0"),
+                "BenQ"),
+        };
+
+        _windows.Add(1, Rect.FromLtrb(100, 100, 900, 700), 0x00CF0000);
+        _windows.SetObservedBounds(1, FakeMonitorSystem.Right.WorkArea);
+        var (engine, log) = Build(
+            new RuleSet(1, stale, new[] { MakeRule("rustdesk") }),
+            new Dictionary<nint, WindowInfo> { [1] = Describe(1) });
+
+        Assert.Equal(ApplyResult.Applied, await engine.HandleAsync(1, CancellationToken.None));
+        Assert.Contains(
+            log.Recent(),
+            e => e.Detail is not null && e.Detail.Contains("panel+UID"));
+    }
+
+    [Fact]
     public async Task Apply_all_places_every_matching_window()
     {
         foreach (nint h in new nint[] { 1, 2, 3 })
@@ -343,6 +369,83 @@ public class RuleEngineTests : IDisposable
         => new(name, new MatchCriteria(Exe: Exe),
                new RulePlacement(new[] { monitor }, WindowState.Normal, rect),
                true, ApplyMode.All, IfMissing.Skip, new[] { 0 }, bleed);
+
+    [Fact]
+    public async Task A_rule_with_bleed_settles_on_the_first_attempt()
+    {
+        // El placer pide el rect expandido por el bleed, así que la ventana
+        // queda a propósito 1px más grande que el rect de la regla. Comparar
+        // los bounds observados contra el rect SIN expandir no coincide nunca:
+        // toda regla con bleed agotaba los cuatro reintentos y se reportaba
+        // "Resisted" con la ventana perfectamente colocada. Le pasaba a las
+        // tres reglas del panel vertical del dueño en cada colocación.
+        _windows.Add(1, Rect.FromLtrb(100, 100, 900, 700), 0x00CF0000);
+        var rect = Rect.FromLtrb(1920, -842, 3000, 102);
+        var rule = new Rule(
+            "con-bleed", new MatchCriteria(Exe: Exe),
+            new RulePlacement(new[] { "benq" }, WindowState.Normal, rect),
+            true, ApplyMode.All, IfMissing.Skip, new[] { 0, 150, 400, 800 }, Bleed: 1);
+
+        var (engine, log) = Build(
+            SetWith(rule), new Dictionary<nint, WindowInfo> { [1] = Describe(1) });
+
+        var result = await engine.HandleAsync(1, CancellationToken.None);
+
+        Assert.Equal(ApplyResult.Applied, result);
+        var entry = Assert.Single(log.Recent());
+        Assert.Equal(1, entry.Attempts);
+    }
+
+    [Fact]
+    public async Task A_version_2_ruleset_reads_the_rect_as_an_offset_inside_its_monitor()
+    {
+        // FakeMonitorSystem.Right arranca en (3000,0), así que un rect relativo
+        // (0,0)-(100,50) tiene que terminar en (3000,0)-(3100,50). Un archivo
+        // version 1 con esos mismos números pondría la ventana en el monitor
+        // primario, que es la semántica vieja y la que rompía al moverse un panel.
+        _windows.Add(1, Rect.FromLtrb(100, 100, 900, 700), 0x00CF0000);
+        var rule = NormalRule("relativa", Rect.FromLtrb(0, 0, 100, 50), bleed: 0);
+        var set = new RuleSet(2, SetWith().Monitors, new[] { rule });
+
+        var (engine, _) = Build(set, new Dictionary<nint, WindowInfo> { [1] = Describe(1) });
+
+        await engine.HandleAsync(1, CancellationToken.None);
+
+        Assert.Equal(Rect.FromLtrb(3000, 0, 3100, 50), _windows[1].NormalPosition);
+    }
+
+    [Fact]
+    public async Task A_version_1_ruleset_keeps_reading_the_rect_as_desktop_coordinates()
+    {
+        _windows.Add(1, Rect.FromLtrb(100, 100, 900, 700), 0x00CF0000);
+        var rect = Rect.FromLtrb(3100, 50, 3200, 100);
+        var rule = NormalRule("absoluta", rect, bleed: 0);
+
+        var (engine, _) = Build(SetWith(rule), new Dictionary<nint, WindowInfo> { [1] = Describe(1) });
+
+        await engine.HandleAsync(1, CancellationToken.None);
+
+        Assert.Equal(rect, _windows[1].NormalPosition);
+    }
+
+    [Fact]
+    public async Task A_minimized_rule_with_bleed_still_takes_a_single_attempt()
+    {
+        // Minimized manda un rect vacío que significa "no hay bounds
+        // observables". Expandirlo por el bleed lo volvería no-vacío y el retry
+        // se pondría a comparar los bounds de una ventana minimizada.
+        _windows.Add(1, Rect.FromLtrb(100, 100, 900, 700), 0x00CF0000);
+        var rule = new Rule(
+            "minimizada", new MatchCriteria(Exe: Exe),
+            new RulePlacement(new[] { "benq" }, WindowState.Minimized),
+            true, ApplyMode.All, IfMissing.Skip, new[] { 0, 150, 400 }, Bleed: 1);
+
+        var (engine, log) = Build(
+            SetWith(rule), new Dictionary<nint, WindowInfo> { [1] = Describe(1) });
+
+        Assert.Equal(ApplyResult.Applied, await engine.HandleAsync(1, CancellationToken.None));
+        Assert.Equal(1, Assert.Single(log.Recent()).Attempts);
+    }
 
     [Fact]
     public async Task Auto_bleed_asks_the_probe_and_expands_the_placed_rect()

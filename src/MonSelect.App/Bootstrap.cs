@@ -151,6 +151,9 @@ public sealed class Bootstrap : IDisposable
     /// </remarks>
     public void ReloadConfig()
     {
+        HealMonitorPaths();
+        MigrateRectSpace();
+
         try
         {
             var set = YamlStore.Load(ConfigPaths.Rules);
@@ -183,6 +186,68 @@ public sealed class Bootstrap : IDisposable
         }
 
         ConfigChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Pone al día los monitorDevicePath que Windows dejó de usar — pasa al
+    /// reinstalar el driver de video. Corre antes de la carga para que el
+    /// RuleSet que ve el motor ya tenga los paths de hoy.
+    /// </summary>
+    /// <remarks>
+    /// Un fallo acá nunca puede impedir que las reglas se carguen: curar el
+    /// archivo es una mejora, leerlo es el trabajo. Una config ilegible la
+    /// reporta la carga de abajo, con su mensaje humano; acá se traga.
+    /// </remarks>
+    private void HealMonitorPaths()
+    {
+        try
+        {
+            foreach (var heal in MonitorPathHealer.Heal(ConfigPaths.Rules, _monitorSystem))
+            {
+                var reason = heal.Field == MonitorHealField.Path
+                    ? "el path cambió de enumeración (driver de video)"
+                    : "el label quedó viejo (Windows renumeró los DISPLAYn)";
+
+                _file.WriteNote(
+                    $"monitor '{heal.Alias}': {reason}. {heal.OldValue} -> {heal.NewValue}");
+            }
+        }
+        catch (Exception ex) when (
+            ex is IOException or UnauthorizedAccessException or RuleSetFormatException)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Pasa los rect de un rules.yaml version 1 a coordenadas del monitor de
+    /// cada regla. Corre después de curar los paths — necesita que los alias
+    /// resuelvan para saber qué origen restar — y antes de la carga, para que
+    /// el motor lea el archivo ya migrado.
+    /// </summary>
+    /// <remarks>
+    /// Se traga los mismos errores que <see cref="HealMonitorPaths"/> y por lo
+    /// mismo: migrar es una mejora, leer las reglas es el trabajo.
+    /// </remarks>
+    private void MigrateRectSpace()
+    {
+        try
+        {
+            var result = RectSpaceMigration.Migrate(ConfigPaths.Rules, _monitorSystem);
+            if (!result.Applied)
+                return;
+
+            _file.WriteNote(
+                $"rules.yaml migrado a version {RuleSet.MonitorRelativeRectVersion}: " +
+                "los rect ahora son relativos al monitor de cada regla, así que sobreviven " +
+                "a que Windows reacomode las pantallas");
+
+            foreach (var rect in result.Rects)
+                _file.WriteNote($"regla '{rect.RuleName}': rect {rect.OldRect} -> {rect.NewRect}");
+        }
+        catch (Exception ex) when (
+            ex is IOException or UnauthorizedAccessException or RuleSetFormatException)
+        {
+        }
     }
 
     private void WatchConfig()

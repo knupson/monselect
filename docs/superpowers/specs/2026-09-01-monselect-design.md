@@ -166,7 +166,7 @@ rules:
     place:
       monitor: benq             # alias, o lista de alias cuando apply: rotate
       state: borderless         # normal | maximized | minimized | borderless
-      rect: null                # sólo para state: normal
+      rect: null                # sólo para state: normal; relativo al origen del monitor
     apply: all                  # all | first | rotate
     if_missing: skip            # opcional, pisa defaults
     retry_ms: null              # opcional, pisa defaults.retry_ms
@@ -189,11 +189,13 @@ Semántica de campos de `match`:
 
 | Campo | Comparación |
 |---|---|
-| `exe` | Path normalizado, case-insensitive |
+| `exe` | Path normalizado, case-insensitive; regex si va envuelto entre barras, p. ej. `/\\Discord\\app-[\d.]+\\Discord\.exe$/` |
 | `cmdline` | Substring por defecto; regex si va envuelto entre barras, p. ej. `/--connect \d+/` |
 | `class` | Igualdad exacta |
 | `title` | Siempre regex |
 | `aumid` | Igualdad exacta |
+
+El regex en `exe` existe por las aplicaciones que se autoactualizan y guardan la versión en el path — Discord (`AppData\Local\Discord\app-1.0.9256\`), Claude Desktop y WhatsApp (`WindowsApps\Nombre_1.2.3.0_x64__…`). Con igualdad exacta esas reglas se rompen solas en el próximo update: el 2026-09-10, las reglas de Discord y de `claude` del dueño apuntaban a versiones que ya no existían en el disco. Se evalúa contra el path sin normalizar (barras invertidas, como lo muestra `--diagnose`) e ignorando mayúsculas. Un patrón `//` no es comodín: se trata como texto literal, porque un regex vacío mandaría cada ventana del escritorio al mismo monitor.
 
 `apply` controla el comportamiento con múltiples ventanas:
 
@@ -230,7 +232,11 @@ borderless  guardar style -> quitar WS_CAPTION|WS_THICKFRAME -> SWP_FRAMECHANGED
 
 **Borderless reversible.** El style original se guarda en memoria y se persiste en disco. Sin persistencia, un reinicio de MonSelect deja ventanas sin barra de título que el usuario no puede restaurar.
 
+**Espacio del `rect`.** El `rect` de una regla `normal` está en coordenadas del monitor que la regla nombra, no del escritorio virtual (`version: 2` en adelante; ver `RectSpace` y `RectSpaceMigration`). El rect describe un lugar adentro de ese monitor, y Windows reacomoda el origen de los monitores por su cuenta: guardarlo en coordenadas del escritorio lo ataba a la disposición del momento de la captura. El 2026-09-10 un cambio de driver corrió el panel vertical 4 px y las tres reglas de ese panel quedaron con una franja de escritorio a la vista, con el monitor correctamente resuelto y el log informando éxito. `PlacementCalculator` suma el origen del monitor destino antes de cualquier otro cálculo.
+
 **Retry.** Intentos en t = 0, 150, 400 y 800 ms. Corta cuando dos lecturas consecutivas de `GetWindowRect` coinciden entre sí y con el objetivo. Si agota los intentos, registra "la aplicación resistió" junto con los rects observados en cada intento.
+
+El objetivo que se compara para `normal` es el rect **expandido por el `bleed`**, que es lo que el placer efectivamente pide. Comparar contra el rect pelado hacía que toda regla con `bleed` agotara los cuatro reintentos y se reportara como resistida con la ventana perfectamente colocada.
 
 **Guard anti-loop.** Nuestro propio `SetWindowPos` dispara `EVENT_OBJECT_LOCATIONCHANGE`, que volvería a entrar al motor. El hwnd se marca "en tratamiento" durante la ventana de retry y sus eventos se ignoran en ese lapso.
 
@@ -244,9 +250,20 @@ Se usa `QueryDisplayConfig` con `DisplayConfigGetDeviceInfo(DISPLAYCONFIG_DEVICE
 
 ```
 \\?\DISPLAY#BNQ7820#7&1a2b3c4d&0&UID268#{e6f07b5f-...}
+             ^^^^^^^ ^^^^^^^^^^^^ ^^^^^^
+             panel   enumeración   salida del
+             (EDID)  del adaptador adaptador
 ```
 
-Estable entre reinicios y reconexiones, único por puerto físico.
+Estable entre reinicios y reconexiones, único por puerto físico — **salvo el tramo del medio**, que es la device-instance del enumerador del adaptador y se reescribe al reinstalar el driver de video o cambiar la GPU. La versión original de esta sección afirmaba que el path entero era estable; el 2026-09-10 un cambio de driver movió los cuatro monitores del dueño de `7&25cebdba&0` a `7&14843091&0` y el ruleset completo dejó de resolver, con los cuatro paneles enchufados. Ver [`findings/monitor-identity.md`](../findings/monitor-identity.md).
+
+Por eso la resolución (`MonitorRegistry.ResolveDetailed`) tiene tres escalones, del más específico al más laxo:
+
+1. **path exacto** — el caso normal;
+2. **clave estable** = id de panel + `UID` (`MonitorPath.StableKeyOf`), lo que sobrevive a un cambio de driver. Sólo se acepta si un único monitor conectado tiene esa clave: con dos candidatos no hay forma de saber cuál quiso el usuario, y adivinar mandaría la ventana al monitor equivocado;
+3. la política **`if_missing`** del usuario.
+
+Cuando la resolución entra por el segundo escalón, el path guardado quedó viejo: `MonitorPathHealer` lo reescribe al path actual en el próximo reload (alias, labels y reglas intactos) y lo anota en el log. Un alias que no resuelve por ninguna vía no se toca — no hay nada cierto con lo que reemplazarlo.
 
 El usuario nunca escribe ese path: escribe un alias. El bloque `monitors:` lo genera MonSelect en el primer arranque y el usuario renombra los alias.
 

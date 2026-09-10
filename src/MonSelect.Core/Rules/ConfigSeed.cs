@@ -20,7 +20,10 @@ public static class ConfigSeed
             aliases[alias] = new MonitorAlias(monitor.Id.DevicePath, Label(monitor));
         }
 
-        return new RuleSet(1, aliases, Array.Empty<Rule>());
+        // Un archivo nuevo nace con la semántica de rect actual: no hay nada
+        // que migrar, y arrancar en la 1 haría que RectSpaceMigration tuviera
+        // que tocar el archivo apenas se guarde la primera regla.
+        return new RuleSet(RuleSet.MonitorRelativeRectVersion, aliases, Array.Empty<Rule>());
     }
 
     private static string BaseAlias(MonitorInfo monitor)
@@ -51,7 +54,13 @@ public static class ConfigSeed
     /// como DISPLAY1 para que, al lado del path entre comillas simples, no
     /// desentone con una fila de barras invertidas escapadas.
     /// </summary>
-    private static string Label(MonitorInfo monitor)
+    /// <remarks>
+    /// Público porque <see cref="MonitorPathHealer"/> regenera con esto los
+    /// labels que quedaron viejos. Tiene que haber un solo lugar que decida el
+    /// formato: si divergen, el healer estaría "arreglando" labels sanos en
+    /// cada arranque.
+    /// </remarks>
+    public static string Label(MonitorInfo monitor)
     {
         var name = monitor.GdiName.TrimStart('\\', '.');
         return $"{name} {monitor.Bounds.Width}x{monitor.Bounds.Height}"

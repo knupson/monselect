@@ -29,6 +29,27 @@ public sealed class ApplyLogFile(int keepDays = 7)
         }
     }
 
+    /// <summary>
+    /// Anota algo que no es la colocación de una ventana concreta: por ahora,
+    /// que se curó un monitorDevicePath viejo. Va al mismo archivo porque es la
+    /// única traza que sobrevive al reinicio, y sin ella un cambio de driver
+    /// reescribe rules.yaml sin dejar rastro de por qué.
+    /// </summary>
+    public void WriteNote(string text)
+    {
+        // Misma cantidad de columnas que una entrada normal: cualquier cosa que
+        // parsee el log por tabs sigue funcionando, con "Note" en la columna del
+        // resultado, que ApplyResult nunca usa.
+        var line = string.Join('\t',
+            DateTimeOffset.Now.ToString("O"), "Note", "-", 0, string.Empty, text);
+
+        lock (_gate)
+        {
+            Directory.CreateDirectory(ConfigPaths.LogDirectory);
+            File.AppendAllText(PathForToday(), line + Environment.NewLine);
+        }
+    }
+
     private static string PathForToday()
         => Path.Combine(ConfigPaths.LogDirectory, $"monselect-{DateTime.Now:yyyy-MM-dd}.log");
 

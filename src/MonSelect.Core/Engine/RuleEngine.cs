@@ -207,13 +207,15 @@ public sealed class RuleEngine(
             return Record(info, rule, ApplyResult.Skipped, 0,
                 $"el alias '{alias}' no está declarado en el bloque monitors");
 
-        var monitor = monitors.Resolve(new MonitorId(declared.Path), rule.IfMissing, info.Bounds);
+        var resolution = monitors.ResolveDetailed(
+            new MonitorId(declared.Path), rule.IfMissing, info.Bounds);
+        var monitor = resolution.Monitor;
         if (monitor is null)
             return Record(info, rule, ApplyResult.Skipped, 0,
                 $"el monitor '{alias}' no está conectado y la política es {rule.IfMissing}");
 
         var target = PlacementCalculator.Compute(
-            monitor, rule.Place.State, rule.Place.Rect, info.Bounds);
+            monitor, rule.Place.State, rule.Place.Rect, info.Bounds, set.RectSpace);
 
         var startTicks = probe.StartTicksOf(info.ProcessId);
 
@@ -223,16 +225,42 @@ public sealed class RuleEngine(
         // borde que dibuja la app es parte de su chrome, no de su contenido.
         var bleed = rule.Bleed ?? probe.MeasureContentInset(info.Handle);
 
+        // El placer pide el rect expandido por el bleed, así que la ventana
+        // queda a propósito bleed px más grande que el rect de la regla: es lo
+        // que hace que su CONTENIDO caiga donde la regla dice. Lo que hay que
+        // esperar entonces son esos bounds expandidos. Comparar contra el rect
+        // pelado no coincidía nunca y toda regla con bleed agotaba los cuatro
+        // reintentos para reportar "Resisted" con la ventana perfecta.
+        //
+        // Sólo Normal. Los otros tres estados no colocan por rect: Borderless y
+        // Maximized se aplican con showCmd Maximized y los bounds finales los
+        // decide Windows (el bleed ahí sólo toca el rect de restauración, que no
+        // se compara), y Minimized manda un rect vacío que significa "no hay
+        // nada observable que comparar" — expandirlo lo haría no-vacío y el
+        // retry empezaría a comparar bounds de una ventana minimizada.
+        var expected = rule.Place.State == WindowState.Normal
+            ? WindowPlacer.ExpandForBleed(target.ExpectedBounds, bleed)
+            : target.ExpectedBounds;
+
         var outcome = await retries.RunAsync(
             info.Handle,
             rule.EffectiveRetryMs,
-            target.ExpectedBounds,
+            expected,
             () => placer.Apply(info.Handle, info.ProcessId, startTicks, target, bleed),
             ct,
             rule.Place.State,
             monitor.Bounds).ConfigureAwait(false);
 
         var detail = $"{monitor.GdiName} {rule.Place.State}";
+
+        // El path guardado no es el que Windows usa hoy para este panel — pasa
+        // al reinstalar el driver de video. Se dice explícitamente porque es la
+        // diferencia entre "todo normal" y "la config quedó vieja y la está
+        // salvando el match por panel+UID"; MonitorPathHealer la pone al día en
+        // el próximo reload.
+        if (resolution.Match == MonitorMatch.StableKey)
+            detail += $"; resuelto por panel+UID, el path de '{alias}' quedó viejo";
+
         if (!outcome.Settled && outcome.Observed.Count > 0)
             detail += $"; último rect observado {outcome.Observed[^1]}";
 
