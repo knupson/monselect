@@ -60,6 +60,8 @@ match:
 
 Eso hace falta para las aplicaciones que se autoactualizan, porque guardan la versión en el path: Discord vive en `AppData\Local\Discord\app-1.0.9256\`, Claude Desktop y WhatsApp en `WindowsApps\Nombre_1.2.3.0_x64__…`. Con el path exacto, la regla se rompe sola en el próximo update de esa aplicación. El regex se evalúa contra el path como lo muestra `--diagnose`, con barras invertidas.
 
+**No hace falta escribirlo a mano.** La captura reconoce esas dos formas de carpeta versionada y escribe el comodín sola, dejando el resto del path anclado y el nombre del ejecutable intacto — una carpeta de Squirrel tiene varios exe adentro y la regla es para uno. Lo ves en la vista previa antes de confirmar, y el campo `exe` se edita después desde la pestaña *Reglas*. Un path sin versión adentro se guarda literal.
+
 Cuando varias reglas matchean, gana la primera del archivo. Sin puntajes ni desempates: el orden lo decidís vos y se ve en la pestaña *Reglas*.
 
 ## Estados

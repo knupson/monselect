@@ -195,6 +195,8 @@ Semántica de campos de `match`:
 | `title` | Siempre regex |
 | `aumid` | Igualdad exacta |
 
+La captura guiada escribe ese regex sola (`WindowToRule.VersionAgnosticExe`) cuando reconoce una carpeta versionada — Squirrel (`app-1.0.9256`) o MSIX (`Nombre_1.2.3.0_x64__publisher`), las dos formas que se usan en la práctica. Sólo se reemplaza el tramo de versión: el nombre del paquete, la arquitectura y el id de publisher se conservan porque son lo que distingue un paquete de otro, y el resultado queda anclado con `^...$` con el nombre del ejecutable intacto. Un segmento con dígitos que no tenga esa forma no se toca: convertir cualquier cosa con números en comodín arruinaría paths estables como `WindowsPowerShell\v1.0`.
+
 El regex en `exe` existe por las aplicaciones que se autoactualizan y guardan la versión en el path — Discord (`AppData\Local\Discord\app-1.0.9256\`), Claude Desktop y WhatsApp (`WindowsApps\Nombre_1.2.3.0_x64__…`). Con igualdad exacta esas reglas se rompen solas en el próximo update: el 2026-09-10, las reglas de Discord y de `claude` del dueño apuntaban a versiones que ya no existían en el disco. Se evalúa contra el path sin normalizar (barras invertidas, como lo muestra `--diagnose`) e ignorando mayúsculas. Un patrón `//` no es comodín: se trata como texto literal, porque un regex vacío mandaría cada ventana del escritorio al mismo monitor.
 
 `apply` controla el comportamiento con múltiples ventanas:

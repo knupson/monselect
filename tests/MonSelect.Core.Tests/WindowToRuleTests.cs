@@ -182,6 +182,113 @@ public class WindowToRuleTests
         Assert.Equal(visible, rule.Place.Rect);
     }
 
+    // --- Apps que se autoactualizan. Guardan la versión adentro del path del
+    // exe, así que una regla con el path exacto se rompe sola en el próximo
+    // update: el 2026-09-10 las reglas de Discord (app-1.0.9255 -> ...9256) y
+    // de Claude Desktop (Claude_1.40609.0.0 -> Claude_1.49585.0.0) del dueño
+    // apuntaban a versiones que ya no existían en el disco. La captura escribe
+    // un regex que ignora sólo el tramo de versión.
+
+    private const string DiscordExe =
+        @"C:\Users\KnuPwns\AppData\Local\Discord\app-1.0.9256\Discord.exe";
+
+    private const string ClaudeExe =
+        @"C:\Program Files\WindowsApps\Claude_1.49585.0.0_x64__pzs8sxrjxfjjc\app\claude.exe";
+
+    private static Rule CaptureOf(string exe, bool versionAgnosticExe = true)
+        => WindowToRule.Convert(
+            MakeWindow(WindowState.Maximized) with { ExePath = exe },
+            Rect.FromLtrb(3000, 0, 4920, 1080), Benq, "benq", "n",
+            includeCommandLine: false, includeTitle: false,
+            versionAgnosticExe: versionAgnosticExe);
+
+    private static bool Matches(Rule rule, string exe)
+        => RuleMatcher.Matches(
+            rule, MakeWindow(WindowState.Maximized) with { ExePath = exe });
+
+    [Fact]
+    public void A_squirrel_app_is_captured_with_its_version_segment_wildcarded()
+    {
+        var rule = CaptureOf(DiscordExe);
+
+        Assert.Equal(
+            @"/^C:\\Users\\KnuPwns\\AppData\\Local\\Discord\\app-[\d.]+\\Discord\.exe$/",
+            rule.Match.Exe);
+    }
+
+    [Fact]
+    public void A_captured_squirrel_rule_survives_the_next_update()
+    {
+        var rule = CaptureOf(DiscordExe);
+
+        Assert.True(Matches(rule, DiscordExe));
+        Assert.True(Matches(rule, DiscordExe.Replace("1.0.9256", "1.0.9300")));
+        Assert.True(Matches(rule, DiscordExe.Replace("1.0.9256", "2.0")));
+    }
+
+    [Fact]
+    public void A_captured_squirrel_rule_does_not_match_another_app()
+    {
+        var rule = CaptureOf(DiscordExe);
+
+        Assert.False(Matches(rule, @"C:\Users\KnuPwns\AppData\Local\Slack\app-4.0.1\slack.exe"));
+        // Mismo directorio de versión, otro ejecutable adentro: Squirrel deja
+        // varios exe en app-<ver> (el updater, el crash handler).
+        Assert.False(Matches(
+            rule, @"C:\Users\KnuPwns\AppData\Local\Discord\app-1.0.9256\Update.exe"));
+    }
+
+    [Fact]
+    public void A_store_app_keeps_its_publisher_id_and_wildcards_only_the_version()
+    {
+        var rule = CaptureOf(ClaudeExe);
+
+        Assert.Equal(
+            @"/^C:\\Program Files\\WindowsApps\\Claude_[\d.]+_x64__pzs8sxrjxfjjc\\app\\claude\.exe$/",
+            rule.Match.Exe);
+        Assert.True(Matches(rule, ClaudeExe));
+        Assert.True(Matches(rule, ClaudeExe.Replace("1.49585.0.0", "1.50000.1.0")));
+    }
+
+    [Fact]
+    public void A_store_app_from_another_publisher_does_not_match()
+    {
+        var rule = CaptureOf(ClaudeExe);
+
+        Assert.False(Matches(
+            rule,
+            @"C:\Program Files\WindowsApps\Claude_1.49585.0.0_x64__otropublisher\app\claude.exe"));
+    }
+
+    [Fact]
+    public void A_path_with_no_version_segment_is_captured_verbatim()
+    {
+        // Chrome, RustDesk, JDownloader, Spotify: el path no lleva versión, así
+        // que un regex sólo agregaría ruido y una forma más de equivocarse.
+        var rule = CaptureOf(@"C:\Program Files\Google\Chrome\Application\chrome.exe");
+
+        Assert.Equal(@"C:\Program Files\Google\Chrome\Application\chrome.exe", rule.Match.Exe);
+    }
+
+    [Fact]
+    public void The_version_wildcard_can_be_turned_off()
+    {
+        var rule = CaptureOf(DiscordExe, versionAgnosticExe: false);
+
+        Assert.Equal(DiscordExe, rule.Match.Exe);
+    }
+
+    [Fact]
+    public void A_window_whose_exe_could_not_be_read_captures_no_exe_criterion()
+    {
+        var rule = WindowToRule.Convert(
+            MakeWindow(WindowState.Maximized) with { ExePath = null },
+            Rect.FromLtrb(3000, 0, 4920, 1080), Benq, "benq", "n",
+            includeCommandLine: false, includeTitle: false);
+
+        Assert.Null(rule.Match.Exe);
+    }
+
     [Theory]
     [InlineData(WindowState.Maximized)]
     [InlineData(WindowState.Minimized)]

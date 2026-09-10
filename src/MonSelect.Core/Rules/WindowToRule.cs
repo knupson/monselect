@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using MonSelect.Core.Win32;
 using MonSelect.Core.Windows;
 
@@ -62,7 +63,8 @@ public static class WindowToRule
         bool includeTitle,
         string? titleRegex = null,
         string? commandLineArguments = null,
-        int bleed = 0)
+        int bleed = 0,
+        bool versionAgnosticExe = true)
     {
         if (string.IsNullOrWhiteSpace(monitorAlias))
             throw new ArgumentException(
@@ -70,7 +72,7 @@ public static class WindowToRule
                 nameof(monitorAlias));
 
         var match = new MatchCriteria(
-            Exe: window.ExePath,
+            Exe: versionAgnosticExe ? VersionAgnosticExe(window.ExePath) : window.ExePath,
             CommandLine: includeCommandLine ? (commandLineArguments ?? ArgumentsOnly(window.CommandLine)) : null,
             ClassName: window.ClassName,
             Title: includeTitle ? (titleRegex ?? DefaultTitleRegex(window.Title)) : null,
@@ -98,6 +100,93 @@ public static class WindowToRule
             rect.Top - monitorBounds.Top,
             rect.Right - monitorBounds.Left,
             rect.Bottom - monitorBounds.Top);
+
+    /// <summary>
+    /// Tramo de versión de una carpeta de Squirrel: <c>app-1.0.9256</c>, como
+    /// instalan Discord, Slack o Teams clásico.
+    /// </summary>
+    private static readonly Regex SquirrelVersionFolder = new(
+        @"^(?<head>app-)(?<version>\d+(?:\.\d+)*)$",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// Carpeta de paquete MSIX/Store:
+    /// <c>Claude_1.49585.0.0_x64__pzs8sxrjxfjjc</c>,
+    /// <c>5319275A.WhatsAppDesktop_2.2635.100.0_x64__cv1g1gvanyjgm</c>.
+    /// Sólo cambia la versión: el nombre, la arquitectura y el id de publisher
+    /// se conservan, porque son justamente lo que distingue este paquete de
+    /// otro con el mismo nombre.
+    /// </summary>
+    private static readonly Regex StorePackageFolder = new(
+        @"^(?<head>[^_]+_)(?<version>\d+(?:\.\d+)+)(?<tail>_.+)$",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// El path del exe con el tramo de versión reemplazado por un comodín, en
+    /// forma de regex <c>/.../</c> para <c>match.exe</c>, o el path tal cual si
+    /// no se reconoce ninguna versión adentro.
+    /// </summary>
+    /// <remarks>
+    /// Las aplicaciones que se actualizan solas se instalan en una carpeta con
+    /// la versión en el nombre, así que el path exacto que se captura hoy no
+    /// existe después del próximo update y la regla deja de matchear sin que
+    /// nada lo avise. Se reconocen las dos formas que usan en la práctica —
+    /// Squirrel (<c>app-1.0.9256</c>) y MSIX (<c>Nombre_1.2.3.0_x64__publisher</c>)
+    /// — y nada más: un path sin versión se guarda literal, porque un regex de
+    /// más es otra forma de equivocarse, y adivinar en cualquier segmento con
+    /// dígitos convertiría en comodín cosas estables como
+    /// <c>WindowsPowerShell\v1.0</c>.
+    ///
+    /// El resultado queda anclado con <c>^...$</c> y con el nombre del
+    /// ejecutable intacto: una carpeta de Squirrel tiene varios exe adentro (el
+    /// updater, el crash handler) y la regla es para uno.
+    /// </remarks>
+    public static string? VersionAgnosticExe(string? exePath)
+    {
+        if (string.IsNullOrEmpty(exePath))
+            return exePath;
+
+        var segments = exePath.Split('\\');
+        var wildcarded = false;
+
+        for (var i = 0; i < segments.Length; i++)
+        {
+            if (WildcardVersion(segments[i]) is { } wildcard)
+            {
+                segments[i] = wildcard;
+                wildcarded = true;
+            }
+            else
+            {
+                segments[i] = EscapeRegexMetacharacters(segments[i]);
+            }
+        }
+
+        // Sin versión adentro no hay nada que ganar: el path literal es más
+        // fácil de leer y de corregir a mano que un regex equivalente.
+        return wildcarded ? $"/^{string.Join(@"\\", segments)}$/" : exePath;
+    }
+
+    /// <summary>
+    /// El segmento con su versión reemplazada por <c>[\d.]+</c>, o null si no
+    /// es una carpeta de versión conocida.
+    /// </summary>
+    private static string? WildcardVersion(string segment)
+    {
+        var squirrel = SquirrelVersionFolder.Match(segment);
+        if (squirrel.Success)
+            return EscapeRegexMetacharacters(squirrel.Groups["head"].Value) + @"[\d.]+";
+
+        var store = StorePackageFolder.Match(segment);
+        if (store.Success)
+        {
+            return EscapeRegexMetacharacters(store.Groups["head"].Value)
+                   + @"[\d.]+"
+                   + EscapeRegexMetacharacters(store.Groups["tail"].Value);
+        }
+
+        return null;
+    }
 
     /// <summary>Inverso de <see cref="Windows.WindowPlacer.ExpandForBleed"/>.</summary>
     private static Rect Shrink(Rect rect, int bleed)
