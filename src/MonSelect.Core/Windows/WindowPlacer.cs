@@ -33,9 +33,49 @@ public sealed class WindowPlacer(IWindowSystem system, StyleStore styles)
         if (target.ShowCmd == ShowCommand.Normal)
             system.SetSquareCorners(handle);
 
-        var wanted = ExpandForBleed(target.NormalPosition, bleed);
-        system.SetPlacement(handle, target.ShowCmd, ToOuterRect(handle, wanted));
+        var wanted = ToOuterRect(handle, ExpandForBleed(target.NormalPosition, bleed));
+
+        // Una ventana que YA está maximizada ignora el rcNormalPosition nuevo:
+        // Windows se queda con el estado maximizado que tiene y la ventana no
+        // se mueve del monitor donde está. Medido el 2026-09-10 con Claude
+        // Desktop maximizada en DISPLAY1 y una regla que la quería en DISPLAY3:
+        // un solo SetWindowPlacement la dejó en (-8,-8)-(1928,1056), idéntica;
+        // restaurarla primero y volver a maximizarla la puso en DISPLAY3. El
+        // log reportaba "Resisted" tras agotar los cuatro reintentos y le
+        // echaba la culpa a la aplicación, cuando la llamada no podía andar.
+        //
+        // La restauración va al rect del DESTINO, así que el fotograma
+        // intermedio ya está en el monitor de destino: la ventana no salta
+        // desde el viejo, que es lo que este código evitaba en primer lugar.
+        if (NeedsRestoreFirst(handle, target))
+            system.SetPlacement(handle, ShowCommand.Normal, wanted);
+
+        system.SetPlacement(handle, target.ShowCmd, wanted);
     }
+
+    /// <summary>
+    /// True si hay que restaurar antes de maximizar: la ventana está maximizada
+    /// y el destino la quiere en otro monitor. Si ya está maximizada donde
+    /// corresponde no se toca — el paso extra costaría un parpadeo visible cada
+    /// vez que se reaplican las reglas, que es a cada recarga de la config.
+    /// </summary>
+    private bool NeedsRestoreFirst(nint handle, TargetPlacement target)
+    {
+        if (target.ShowCmd != ShowCommand.Maximized)
+            return false;
+
+        if (!StyleMath.IsMaximized(system.GetStyle(handle)))
+            return false;
+
+        return !Contains(target.ExpectedBounds, Centre(system.GetBounds(handle)));
+    }
+
+    private static (int X, int Y) Centre(Rect rect)
+        => (rect.Left + rect.Width / 2, rect.Top + rect.Height / 2);
+
+    private static bool Contains(Rect rect, (int X, int Y) point)
+        => point.X >= rect.Left && point.X < rect.Right
+           && point.Y >= rect.Top && point.Y < rect.Bottom;
 
     /// <summary>
     /// Expande el rect pedido por <paramref name="bleed"/> píxeles a cada

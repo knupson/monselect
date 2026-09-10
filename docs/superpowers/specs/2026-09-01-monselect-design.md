@@ -230,6 +230,8 @@ borderless  guardar style -> quitar WS_CAPTION|WS_THICKFRAME -> SWP_FRAMECHANGED
 
 **No existe una operación "maximizar en el monitor X".** Windows maximiza en el monitor donde la ventana ya se encuentra. Por eso la llamada correcta es `SetWindowPlacement` y no `ShowWindow`: fija el estado y el rect de restauración en una sola operación, y la ventana nace maximizada en el monitor correcto en lugar de aparecer en el equivocado y saltar.
 
+**Salvo que ya esté maximizada.** Una ventana maximizada ignora el `rcNormalPosition` nuevo: conserva su estado y no se mueve, sin error ni retorno que lo delate. Hay que restaurarla y volver a maximizarla, con la restauración apuntando al rect del destino para que el fotograma intermedio ya esté en el monitor correcto. El paso extra se paga sólo al cruzar de monitor; una ventana ya maximizada donde corresponde se deja quieta, o cada recarga de config costaría un parpadeo. Medido en [`findings/maximized-across-monitors.md`](../findings/maximized-across-monitors.md).
+
 **Coordenadas de `WINDOWPLACEMENT`.** La documentación las describe como coordenadas de workspace, que difieren de las de pantalla cuando hay taskbar u otras appbars. El offset relevante es `rcWork - rcMonitor` del monitor de destino (32 px verticales en DISPLAY1 y DISPLAY4 de este equipo). La semántica exacta en un escritorio multi-monitor con orígenes negativos debe verificarse empíricamente durante F1: hay un test dedicado a esto, y su resultado determina si la corrección de offset se aplica o no.
 
 **Borderless reversible.** El style original se guarda en memoria y se persiste en disco. Sin persistencia, un reinicio de MonSelect deja ventanas sin barra de título que el usuario no puede restaurar.

@@ -230,4 +230,88 @@ public class WindowPlacerTests : IDisposable
     {
         Assert.Equal(0, _placer.RevertAll());
     }
+
+    // --- Una ventana YA maximizada no cruza de monitor con un solo
+    // SetWindowPlacement: Windows se queda con el estado maximizado actual y el
+    // rcNormalPosition nuevo no la mueve. Medido el 2026-09-10 con Claude
+    // Desktop maximizada en DISPLAY1 y una regla que la quería en DISPLAY3:
+    //
+    //   antes : (-8,-8)-(1928,1056)     DISPLAY1
+    //   tras un SetWindowPlacement(SW_MAXIMIZE, rcNormalPosition en DISPLAY3):
+    //           (-8,-8)-(1928,1056)     no se movió
+    //   tras restaurar y volver a maximizar:
+    //           (-8,-1088)-(1928,-24)   DISPLAY3
+    //
+    // El log decía "Resisted" con los cuatro reintentos agotados y le echaba la
+    // culpa a la aplicación, cuando la llamada no podía funcionar.
+
+    /// <summary>Prende el bit que Win32 deja prendido en una ventana maximizada.</summary>
+    private void MaximizeInPlace(nint handle)
+        => _system[handle].Style |= (uint)WindowStyles.Maximize;
+
+    [Fact]
+    public void An_already_maximized_window_is_restored_onto_the_target_before_maximizing()
+    {
+        MaximizeInPlace(Hwnd);
+        var restore = Rect.FromLtrb(3100, 200, 3900, 800);
+
+        _placer.Apply(Hwnd, 1, 1, Target(ShowCommand.Maximized, strip: false, normal: restore));
+
+        // Restaurar CON el rect del destino y recién después maximizar: así el
+        // fotograma intermedio ya está en el monitor de destino y la ventana no
+        // salta desde el viejo.
+        Assert.Equal(
+            new[]
+            {
+                $"SetPlacement({Hwnd},Normal,{restore})",
+                $"SetPlacement({Hwnd},Maximized,{restore})",
+            },
+            _system.Calls.Where(c => c.StartsWith("SetPlacement")).ToArray());
+    }
+
+    [Fact]
+    public void A_window_that_is_not_maximized_is_placed_with_a_single_call()
+    {
+        // El camino normal no paga el fotograma extra.
+        _placer.Apply(Hwnd, 1, 1, Target(ShowCommand.Maximized, strip: false));
+
+        Assert.Single(_system.Calls, c => c.StartsWith("SetPlacement"));
+    }
+
+    [Fact]
+    public void An_already_maximized_window_going_borderless_is_also_restored_first()
+    {
+        // Borderless se aplica con showCmd Maximized, así que arrastra el mismo
+        // problema.
+        MaximizeInPlace(Hwnd);
+
+        _placer.Apply(Hwnd, 1, 1, Target(ShowCommand.Maximized, strip: true));
+
+        Assert.Equal(2, _system.Calls.Count(c => c.StartsWith("SetPlacement")));
+    }
+
+    [Fact]
+    public void An_already_maximized_window_that_is_already_on_the_target_takes_one_call()
+    {
+        // Reaplicar reglas es rutina (pasa a cada recarga de la config), y
+        // restaurar-y-volver-a-maximizar una ventana que ya está bien costaría
+        // un parpadeo visible cada vez.
+        MaximizeInPlace(Hwnd);
+
+        // La ventana vive en (100,100)-(900,700), o sea adentro de este destino.
+        _placer.Apply(Hwnd, 1, 1, Target(
+            ShowCommand.Maximized, strip: false, expected: Rect.FromLtrb(0, 0, 1920, 1048)));
+
+        Assert.Single(_system.Calls, c => c.StartsWith("SetPlacement"));
+    }
+
+    [Fact]
+    public void An_already_maximized_window_asked_to_go_normal_still_takes_one_call()
+    {
+        MaximizeInPlace(Hwnd);
+
+        _placer.Apply(Hwnd, 1, 1, Target(ShowCommand.Normal, strip: false));
+
+        Assert.Single(_system.Calls, c => c.StartsWith("SetPlacement"));
+    }
 }

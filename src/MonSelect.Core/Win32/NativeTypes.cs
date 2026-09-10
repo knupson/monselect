@@ -75,4 +75,13 @@ public static class StyleMath
 
     /// <summary>True si la ventana no tiene ni caption ni thickframe.</summary>
     public static bool IsBorderless(uint style) => (style & BorderBits) == 0;
+
+    /// <summary>
+    /// True si la ventana está maximizada ahora mismo. Minimizada gana: Windows
+    /// conserva WS_MAXIMIZE prendido en una ventana que se minimizó estando
+    /// maximizada, para saber a qué estado volver.
+    /// </summary>
+    public static bool IsMaximized(uint style)
+        => (style & (uint)WindowStyles.Maximize) != 0
+           && (style & (uint)WindowStyles.Minimize) == 0;
 }
