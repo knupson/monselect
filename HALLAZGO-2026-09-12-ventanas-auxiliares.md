@@ -1,6 +1,7 @@
 # Hallazgo 2026-09-12 — MonSelect reubica ventanas auxiliares (menús, popups, frames internos)
 
-> **Estado: RESUELTO el 2026-09-12.** El diagnóstico de la sesión que escribió este documento era
+> **Estado: RESUELTO y VERIFICADO el 2026-09-12** — los dos síntomas confirmados contra el
+> escritorio real, no sólo la causa. El diagnóstico de la sesión que escribió este documento era
 > correcto en lo esencial: las reglas le pegaban a ventanas auxiliares, y `state: maximized` llegaba
 > a mostrar ventanas que su aplicación nunca quiso mostrar. La causa era más profunda de lo que acá
 > se supuso, y una de las correcciones propuestas no alcanzaba. El veredicto está al final, en
@@ -269,18 +270,36 @@ Engancha el mismo hook que la app y vuelca **cada** ventana que aparece, con
 `vis/dueño/exstyle/class/title` y el veredicto `EVALUA` o `DESCARTA`. Es el instrumento para el bug
 de "la regla le pega a la ventana equivocada": las auxiliares no salen por ningún otro lado.
 
-## Lo que queda sin verificar
+## Los dos síntomas, confirmados en el escritorio
 
-Las causas están arregladas y medidas. Los **dos síntomas originales** no se re-probaron en vivo:
+**Síntoma 2 — JDownloader.** Verificado con la aplicación abierta. Las dos ventanas conviven y la
+regla matchea a las dos por `exe` + `class`:
 
-1. **El menú de bandeja de Claude** no se llegó a capturar. Lo que sí se midió: todos los popups
-   equivalentes de Chromium en ese escritorio (desplegables de Chrome, globo de estado, popup del
-   webview de WhatsApp) tienen dueño y/o `WS_EX_TOOLWINDOW`, y ahora salen `DESCARTA`. Además, las 12
-   auxiliares que se colaron con el fix parcial ocurrieron a las 12:41, mientras el usuario estaba
-   abriendo ese menú.
-2. **JDownloader** no estaba abierto, así que el `PopupMessageWindow` no se ejercitó. El mecanismo
-   está cortado por dos lados independientes (el motor descarta la ventana no visible, y el placer no
-   muestra ventanas ocultas pase lo que pase).
+```
+0xD001B2  SunAwtFrame  JDownloader 2       Vis=True   -> Applied a DISPLAY4
+0x1B0AEA  SunAwtFrame  PopupMessageWindow  Vis=False  -> intacta, 136x39 en 0,0
+```
 
-Se cierra solo con uso normal: un `Applied` con la columna de título vacía sería la señal de que
-quedó algo.
+El `PopupMessageWindow` no tiene dueño, no es toolwindow, no es popup y sí tiene `WS_CAPTION`: el
+único criterio que lo frena es la visibilidad. Sigue oculto. Antes, `state: maximized` lo ponía a
+pantalla completa.
+
+**Síntoma 1 — el menú de bandeja de Claude.** Confirmado por el usuario: el menú se dibuja donde
+corresponde. El log del mismo período no tiene una sola línea `Applied` con la columna de título
+vacía, que es la firma que dejaban las auxiliares.
+
+Estado del build final, desde las 13:04:54:
+
+```
+lineas: 23   mal formadas: 0   Applied: 4   Applied sin titulo: 0
+
+13:04:59  JDownloader2  0xD001B2  [JDownloader 2]
+13:05:10  JDownloader2  0xD001B2  [JDownloader 2]
+13:05:10  WhatsApp      0x10704   [WhatsApp]
+13:05:10  Discord       0x107AE   [Amigos - Discord]
+```
+
+Las cuatro son ventanas principales, con título y con hwnd estable.
+
+**Señal de regresión**, si alguna vez vuelve: un `Applied` con la columna de título vacía. Es lo que
+dejaban las auxiliares, y ya no debería aparecer nunca.
