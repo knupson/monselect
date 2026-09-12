@@ -37,6 +37,22 @@ public enum WindowStyles : uint
     MaximizeBox = 0x00010000,
 }
 
+/// <summary>Los extended styles que deciden si una ventana es de aplicación o auxiliar.</summary>
+[Flags]
+public enum WindowExStyles : uint
+{
+    /// <summary>Paleta/auxiliar: Windows la excluye del alt-tab y de la barra de tareas.</summary>
+    ToolWindow = 0x00000080,
+
+    /// <summary>
+    /// Fuerza el status de ventana de aplicación aunque tenga dueño. Existe
+    /// justamente para que una ventana propietaria pueda declarar "soy una
+    /// ventana principal"; respetarlo es lo que evita que el filtro se coma
+    /// una ventana legítima.
+    /// </summary>
+    AppWindow = 0x00040000,
+}
+
 public enum ShowCommand
 {
     Hide = 0,
@@ -84,4 +100,61 @@ public static class StyleMath
     public static bool IsMaximized(uint style)
         => (style & (uint)WindowStyles.Maximize) != 0
            && (style & (uint)WindowStyles.Minimize) == 0;
+
+    /// <summary>
+    /// True si la ventana es de las que una persona acomoda en un monitor, y
+    /// no un auxiliar que su framework creó para sus propios fines.
+    ///
+    /// Hace falta porque las reglas matchean por <c>exe</c> + <c>class</c>, y
+    /// esas dos cosas NO distinguen la ventana principal de las auxiliares:
+    /// <c>Chrome_WidgetWin_1</c> es la clase de todo widget top-level de
+    /// Chromium/Electron —incluido el menú del icono de bandeja— y
+    /// <c>SunAwtFrame</c> la de todo <c>java.awt.Frame</c>. Sin este filtro,
+    /// una regla escrita para la ventana principal le pega a todas.
+    ///
+    /// Los tres criterios son necesarios y ninguno alcanza solo, medido contra
+    /// el escritorio real:
+    ///
+    ///  - <paramref name="visible"/> es el único que atrapa a las que su app
+    ///    nunca mostró: el <c>Chrome_WidgetWin_1</c> sin título de Claude
+    ///    Desktop no tiene dueño, no es toolwindow y sí tiene <c>WS_CAPTION</c>,
+    ///    así que los otros dos la dejan pasar entera. Y es la que más duele:
+    ///    colocarla con <c>state: maximized</c> la HACE visible.
+    ///  - <paramref name="hasOwner"/> y ToolWindow son los únicos que atrapan a
+    ///    las que sí se muestran — menús, popups y paletas. El filtro de
+    ///    visibilidad no las toca, porque mientras están en pantalla son
+    ///    visibles de verdad.
+    ///
+    /// A eso se suma <c>WS_CHILD</c>, que se rechaza siempre: una ventana hija
+    /// vive en coordenadas de su padre y colocarla no significa nada.
+    ///
+    /// <c>WS_EX_APPWINDOW</c> gana sobre dueño y ToolWindow — existe para que
+    /// una ventana con dueño pueda declararse principal, y respetarlo es lo que
+    /// evita comerse una ventana legítima — pero NO sobre visible ni sobre
+    /// <c>WS_CHILD</c>, que no son negociables.
+    /// </summary>
+    public static bool IsApplicationWindow(bool visible, bool hasOwner, uint style, uint exStyle)
+    {
+        if (!visible)
+            return false;
+
+        // Una ventana hija no se coloca: vive en coordenadas de su padre y
+        // SetWindowPlacement contra ella no significa nada. El hook entrega
+        // eventos de hijas igual que de top-level, y no tienen dueño ni son
+        // toolwindow, así que los otros criterios las dejan pasar enteras.
+        // Medido: Chrome_RenderWidgetHostHWND ("Chrome Legacy Window") e
+        // "Intermediate D3D Window" aparecen así decenas de veces por minuto —
+        // esta última es la que se persiguió como supuesto bug de composición
+        // de Chromium mientras se investigaba todo esto.
+        if ((style & (uint)WindowStyles.Child) != 0)
+            return false;
+
+        if ((exStyle & (uint)WindowExStyles.AppWindow) != 0)
+            return true;
+
+        if ((exStyle & (uint)WindowExStyles.ToolWindow) != 0)
+            return false;
+
+        return !hasOwner;
+    }
 }

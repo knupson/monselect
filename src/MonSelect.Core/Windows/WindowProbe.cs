@@ -31,6 +31,7 @@ public sealed class WindowProbe(IWindowSystem system) : IWindowDescriber
         var (exe, commandLine, _) = ProcessFacts(pid);
         var style = system.GetStyle(handle);
         var bounds = system.GetBounds(handle);
+        var visible = system.IsVisible(handle);
 
         return new WindowInfo(
             handle,
@@ -41,7 +42,10 @@ public sealed class WindowProbe(IWindowSystem system) : IWindowDescriber
             Title(handle),
             Aumid: null, // F1 no lee AppUserModelID; se agrega con el soporte de apps de Store.
             bounds,
-            CurrentState(style));
+            CurrentState(style),
+            visible,
+            StyleMath.IsApplicationWindow(
+                visible, system.HasOwner(handle), style, system.GetExStyle(handle)));
     }
 
     public long StartTicksOf(uint pid) => ProcessFacts(pid).StartTicks;
@@ -50,13 +54,26 @@ public sealed class WindowProbe(IWindowSystem system) : IWindowDescriber
 
     private (string? Exe, string? CommandLine, long StartTicks) ProcessFacts(uint pid)
     {
-        if (_byPid.TryGetValue(pid, out var cached))
+        // El pid NO alcanza como clave. Windows los recicla, y un pid reciclado
+        // con la entrada vieja adentro devuelve el exe y el command line del
+        // proceso MUERTO: la regla matchea la aplicación equivocada, o deja de
+        // matchear la correcta, sin error a la vista. El instante de arranque es
+        // lo que distingue una instancia de otra — es para eso que
+        // ProcessQuery.GetStartTicks existe.
+        //
+        // Antes esto se resolvía con un ForgetProcess(pid) que había que llamar
+        // al morir el proceso, y que no llamaba nadie: el cache se envenenaba y
+        // no había forma de notarlo. Validar contra el arranque no depende de
+        // que alguien se acuerde de avisar.
+        var startTicks = ProcessQuery.GetStartTicks(pid);
+
+        if (_byPid.TryGetValue(pid, out var cached) && cached.StartTicks == startTicks)
             return cached;
 
         var facts = (
             ProcessQuery.GetExePath(pid),
             ProcessQuery.GetCommandLine(pid),
-            ProcessQuery.GetStartTicks(pid));
+            startTicks);
 
         // Un fallo NO se cachea. Leer el PEB de un proceso que todavía se está
         // iniciando devuelve null, y guardarlo dejaría a esa instancia sin
@@ -67,9 +84,6 @@ public sealed class WindowProbe(IWindowSystem system) : IWindowDescriber
 
         return facts;
     }
-
-    /// <summary>Olvida el cache de un proceso que murió, para no envenenar un pid reciclado.</summary>
-    public void ForgetProcess(uint pid) => _byPid.Remove(pid);
 
     private static WindowState CurrentState(uint style)
     {

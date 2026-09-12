@@ -28,6 +28,44 @@ if (args.Contains("--check-rules"))
     return;
 }
 
+// Igual que --diagnose de la app, pero en una consola de verdad: MonSelect.App
+// es WinExe y su salida se pierde. Vuelca TODA ventana que aparece, con los tres
+// insumos que deciden si el motor la va a evaluar o descartar. Es el instrumento
+// con el que se comprueba, contra el escritorio real, que una regla le pega a la
+// ventana principal y no a las auxiliares de su framework.
+if (args.Contains("--watch-windows"))
+{
+    var secondsArg = args.SkipWhile(a => a != "--watch-windows").Skip(1).FirstOrDefault();
+    var seconds = int.TryParse(secondsArg, out var parsed) ? parsed : 60;
+
+    var system = new Win32WindowSystem();
+    var probe = new WindowProbe(system);
+    using var watcher = new WindowWatcher();
+
+    watcher.WindowAppeared += hwnd =>
+    {
+        var info = probe.Describe(hwnd);
+        if (info is null)
+            return;
+
+        var owned = system.HasOwner(hwnd);
+        var exStyle = system.GetExStyle(hwnd);
+        var verdict = info.IsApplicationWindow ? "EVALUA " : "DESCARTA";
+
+        Console.WriteLine(
+            $"{verdict} 0x{hwnd.ToInt64():X8} vis={(info.IsVisible ? "si" : "NO")} " +
+            $"dueno={(owned ? "SI" : "no")} ex=0x{exStyle:X8} " +
+            $"class={info.ClassName} title=\"{info.Title}\" " +
+            $"exe={Path.GetFileName(info.ExePath) ?? "?"} bounds={info.Bounds}");
+    };
+
+    watcher.Start();
+    Console.WriteLine($"--watch-windows: {seconds}s. Usa el escritorio normalmente.");
+    Thread.Sleep(TimeSpan.FromSeconds(seconds));
+    Console.WriteLine("fin");
+    return;
+}
+
 if (args.Contains("--placement"))
 {
     RunPlacementExperiment(new Win32MonitorSystem());

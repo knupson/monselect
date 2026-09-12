@@ -31,6 +31,19 @@ public sealed class FakeWindowSystem : IWindowSystem
 
         /// <summary>Lo que MeasureContentInset debería devolver para esta ventana en el test.</summary>
         public int ContentInset { get; set; }
+
+        /// <summary>
+        /// IsWindowVisible. True por default: la ventana normal de una app. Los
+        /// tests que simulan una auxiliar que su framework creó y nunca mostró
+        /// la ponen en false.
+        /// </summary>
+        public bool Visible { get; set; } = true;
+
+        /// <summary>GetWindow(hwnd, GW_OWNER) != 0. Una ventana principal no tiene dueño.</summary>
+        public bool Owned { get; set; }
+
+        /// <summary>GWL_EXSTYLE. Ver WindowExStyles.</summary>
+        public uint ExStyle { get; set; }
     }
 
     private readonly Dictionary<nint, Window> _windows = new();
@@ -50,7 +63,7 @@ public sealed class FakeWindowSystem : IWindowSystem
 
     public bool IsWindow(nint handle) => _windows.ContainsKey(handle);
 
-    public bool IsVisible(nint handle) => _windows.ContainsKey(handle);
+    public bool IsVisible(nint handle) => _windows.TryGetValue(handle, out var w) && w.Visible;
 
     public Rect GetBounds(nint handle) => _windows[handle].Bounds;
 
@@ -67,6 +80,10 @@ public sealed class FakeWindowSystem : IWindowSystem
     }
 
     public uint GetStyle(nint handle) => _windows[handle].Style;
+
+    public uint GetExStyle(nint handle) => _windows[handle].ExStyle;
+
+    public bool HasOwner(nint handle) => _windows[handle].Owned;
 
     public void SetStyle(nint handle, uint style)
     {

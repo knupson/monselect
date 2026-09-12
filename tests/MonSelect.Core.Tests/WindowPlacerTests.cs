@@ -314,4 +314,33 @@ public class WindowPlacerTests : IDisposable
 
         Assert.Single(_system.Calls, c => c.StartsWith("SetPlacement"));
     }
+
+    [Fact]
+    public void A_window_that_is_not_visible_is_never_touched()
+    {
+        // La invariante mas importante del programa: MonSelect mueve ventanas,
+        // no las muestra. SetWindowPlacement fija un showCmd, y un showCmd
+        // contra una ventana oculta la hace aparecer en pantalla. Asi es como
+        // MonSelect llego a mostrar a pantalla completa el Frame auxiliar que
+        // Java realiza para montar un icono de bandeja y nunca muestra.
+        _system[Hwnd].Visible = false;
+
+        _placer.Apply(Hwnd, 1, 1, Target(ShowCommand.Maximized, strip: false));
+
+        Assert.Empty(_system.Calls);
+    }
+
+    [Fact]
+    public void An_invisible_window_is_not_stripped_of_its_borders_either()
+    {
+        // El borderless corre antes que el placement, asi que necesita su
+        // propia cobertura: sin el guard, una ventana oculta salia del paso
+        // con el marco arrancado aunque nunca llegara a colocarse.
+        _system[Hwnd].Visible = false;
+
+        _placer.Apply(Hwnd, 1, 1, Target(ShowCommand.Maximized, strip: true));
+
+        Assert.Empty(_system.Calls);
+        Assert.Equal(Overlapped, _system[Hwnd].Style);
+    }
 }

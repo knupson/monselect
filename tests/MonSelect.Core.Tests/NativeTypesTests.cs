@@ -57,4 +57,78 @@ public class NativeTypesTests
         uint once = StyleMath.StripBorders(0x00CF0000);
         Assert.Equal(once, StyleMath.StripBorders(once));
     }
+
+    [Fact]
+    public void An_invisible_window_is_never_an_application_window()
+    {
+        // El auxiliar que su framework creo y nunca mostro. Medido contra Claude
+        // Desktop: sin dueno, sin toolwindow, CON WS_CAPTION. Es el unico de los
+        // tres criterios que lo atrapa, y el que mas importa: colocarlo con
+        // state: maximized lo HACE visible.
+        Assert.False(StyleMath.IsApplicationWindow(visible: false, hasOwner: false, style: 0, exStyle: 0));
+    }
+
+    [Fact]
+    public void A_visible_owned_window_is_not_an_application_window()
+    {
+        // Menus, dialogos y popups tienen dueno. Mientras estan en pantalla son
+        // visibles de verdad, asi que el filtro de visibilidad no los toca: este
+        // es el unico criterio que los frena.
+        Assert.False(StyleMath.IsApplicationWindow(visible: true, hasOwner: true, style: 0, exStyle: 0));
+    }
+
+    [Fact]
+    public void A_visible_toolwindow_is_not_an_application_window()
+    {
+        Assert.False(StyleMath.IsApplicationWindow(
+            visible: true, hasOwner: false, style: 0, exStyle: (uint)WindowExStyles.ToolWindow));
+    }
+
+    [Fact]
+    public void WS_EX_APPWINDOW_wins_over_owner_and_toolwindow()
+    {
+        // El estilo existe para que una ventana con dueno pueda declararse
+        // principal. Respetarlo es lo que evita que el filtro se coma una
+        // ventana legitima que solo es rara por dentro.
+        Assert.True(StyleMath.IsApplicationWindow(
+            visible: true,
+            hasOwner: true,
+            style: 0,
+            exStyle: (uint)(WindowExStyles.AppWindow | WindowExStyles.ToolWindow)));
+    }
+
+    [Fact]
+    public void But_WS_EX_APPWINDOW_cannot_resurrect_a_window_that_is_not_visible()
+    {
+        // La visibilidad no es negociable ni con APPWINDOW: MonSelect mueve
+        // ventanas, no las muestra.
+        Assert.False(StyleMath.IsApplicationWindow(
+            visible: false, hasOwner: false, style: 0, exStyle: (uint)WindowExStyles.AppWindow));
+    }
+
+    [Fact]
+    public void A_plain_visible_top_level_window_is_an_application_window()
+    {
+        Assert.True(StyleMath.IsApplicationWindow(visible: true, hasOwner: false, style: 0, exStyle: 0));
+    }
+
+    [Fact]
+    public void A_child_window_is_never_an_application_window()
+    {
+        // Chrome_RenderWidgetHostHWND e "Intermediate D3D Window": visibles, sin
+        // dueno, sin toolwindow — los otros criterios las dejan pasar enteras.
+        // Colocar una hija no significa nada: vive en coordenadas de su padre.
+        Assert.False(StyleMath.IsApplicationWindow(
+            visible: true, hasOwner: false, style: (uint)WindowStyles.Child, exStyle: 0));
+    }
+
+    [Fact]
+    public void Not_even_WS_EX_APPWINDOW_rescues_a_child_window()
+    {
+        Assert.False(StyleMath.IsApplicationWindow(
+            visible: true,
+            hasOwner: false,
+            style: (uint)WindowStyles.Child,
+            exStyle: (uint)WindowExStyles.AppWindow));
+    }
 }

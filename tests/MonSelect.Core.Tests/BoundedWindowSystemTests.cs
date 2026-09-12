@@ -34,6 +34,8 @@ public class BoundedWindowSystemTests
         public Rect GetVisibleBounds(nint handle) => GetBounds(handle);
         public void SetSquareCorners(nint handle) { }
         public uint GetStyle(nint handle) => 0;
+        public uint GetExStyle(nint handle) => 0;
+        public bool HasOwner(nint handle) => false;
         public void SetStyle(nint handle, uint style) { }
         public void ApplyFrameChange(nint handle) { }
 

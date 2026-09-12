@@ -14,11 +14,19 @@ public static class Program
         if (args.Contains("--uninstall-autostart"))
             return Autostart.Uninstall() ? 0 : 1;
 
+        // Los dos modos que escriben a stdout. Sin esto no imprimen nada: la app
+        // es WinExe y no hereda la consola del padre. Ver ConsoleAttach.
         if (args.Contains("--apply-now"))
+        {
+            ConsoleAttach.ToParentIfNeeded();
             return ApplyNow();
+        }
 
         if (args.Contains("--diagnose"))
+        {
+            ConsoleAttach.ToParentIfNeeded();
             return DiagnoseMode.Run();
+        }
 
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
 

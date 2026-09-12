@@ -107,6 +107,10 @@ public sealed class Bootstrap : IDisposable
         Log.EntryAdded += _file.Write;
         _watcher.WindowAppeared += hwnd => HandleAndLogAsync(hwnd).GetAwaiter().GetResult();
 
+        // Sin esto, el conjunto de ventanas ya colocadas crece para siempre y
+        // un hwnd reciclado deja a la ventana nueva sin colocar. Ver RuleEngine.Forget.
+        _watcher.WindowDestroyed += Engine.Forget;
+
         _watcher.Start();
     }
 

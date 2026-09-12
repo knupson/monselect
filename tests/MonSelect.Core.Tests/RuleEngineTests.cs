@@ -523,4 +523,186 @@ public class RuleEngineTests : IDisposable
         Assert.Equal(3, log.Recent().Count);
         Assert.Equal("w9", log.Recent()[^1].Title);
     }
+
+    [Fact]
+    public async Task An_invisible_window_is_ignored_before_any_rule_is_even_considered()
+    {
+        // El caso real: una app Electron crea su menu de bandeja como otro
+        // Chrome_WidgetWin_1, sin titulo y sin mostrar. La regla matchea por
+        // exe + class, asi que le pega igual que a la ventana principal, y
+        // state: maximized lo estira a pantalla completa en el monitor de la
+        // regla. Medido en el equipo del usuario: 61 de 61 aplicaciones de esa
+        // regla en un dia cayeron sobre ventanas sin titulo.
+        _windows.Add(1, Rect.FromLtrb(560, 224, 1360, 824), 0x00CF0000);
+        _windows[1].Visible = false;
+
+        var (engine, log) = Build(
+            SetWith(MakeRule("rustdesk")),
+            new Dictionary<nint, WindowInfo> { [1] = Describe(1, title: string.Empty) with { IsVisible = false, IsApplicationWindow = false } });
+
+        var result = await engine.HandleAsync(1, CancellationToken.None);
+
+        Assert.Equal(ApplyResult.Ignored, result);
+        Assert.Empty(_windows.Calls);
+
+        // Sin linea de log a proposito: estas ventanas aparecen de a decenas por
+        // minuto y una entrada por cada una tapa el log justo cuando hay que leerlo.
+        Assert.Empty(log.Recent());
+    }
+
+    [Fact]
+    public async Task Forcing_a_reapply_does_not_reach_an_invisible_window_either()
+    {
+        // "Aplicar reglas ahora" y el reload de config pasan con force: true.
+        // El filtro no puede vivir solo en el camino automatico.
+        _windows.Add(1, Rect.FromLtrb(560, 224, 1360, 824), 0x00CF0000);
+        _windows[1].Visible = false;
+
+        var (engine, _) = Build(
+            SetWith(MakeRule("rustdesk")),
+            new Dictionary<nint, WindowInfo> { [1] = Describe(1) with { IsVisible = false, IsApplicationWindow = false } });
+
+        Assert.Equal(
+            ApplyResult.Ignored,
+            await engine.HandleAsync(1, CancellationToken.None, force: true));
+        Assert.Empty(_windows.Calls);
+    }
+
+    [Fact]
+    public async Task Testing_one_rule_from_the_GUI_skips_invisible_windows()
+    {
+        // "Probar esta regla" tiene su propio camino, que no pasa por
+        // HandleAsync. Sin el mismo filtro seria la puerta por la que se cuela
+        // justo la ventana que el resto del motor aprendio a no tocar.
+        _windows.Add(1, Rect.FromLtrb(560, 224, 1360, 824), 0x00CF0000);
+        _windows[1].Visible = false;
+
+        var rule = MakeRule("rustdesk");
+        var (engine, _) = Build(
+            SetWith(rule),
+            new Dictionary<nint, WindowInfo> { [1] = Describe(1) with { IsVisible = false, IsApplicationWindow = false } });
+
+        var applied = await engine.ApplyRuleAsync(rule, new nint[] { 1 }, CancellationToken.None);
+
+        Assert.Equal(0, applied);
+        Assert.Empty(_windows.Calls);
+    }
+
+    [Fact]
+    public async Task A_visible_window_with_no_title_still_gets_placed()
+    {
+        // El filtro es la visibilidad, no el titulo. Una ventana visible que
+        // todavia no escribio su titulo es una ventana de verdad, y una regla
+        // que matchea por exe + class tiene que seguir colocandola: descartarla
+        // por el titulo vacio romperia las reglas que hoy funcionan.
+        _windows.Add(1, Rect.FromLtrb(100, 100, 900, 700), 0x00CF0000);
+        _windows.SetObservedBounds(1, FakeMonitorSystem.Right.WorkArea);
+
+        var (engine, _) = Build(
+            SetWith(MakeRule("rustdesk")),
+            new Dictionary<nint, WindowInfo> { [1] = Describe(1, title: string.Empty) });
+
+        Assert.Equal(ApplyResult.Applied, await engine.HandleAsync(1, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_visible_popup_owned_by_the_app_is_ignored_even_though_it_matches()
+    {
+        // El menu del icono de bandeja: mismo exe, misma class que la ventana
+        // principal, y VISIBLE mientras esta en pantalla, asi que el filtro de
+        // visibilidad no lo frena. Sin el criterio de dueno, la regla lo matchea
+        // y state: maximized lo estira a pantalla completa en el monitor de la
+        // regla — que es el sintoma con el que arranco todo esto.
+        _windows.Add(1, Rect.FromLtrb(1551, 795, 1737, 1013), 0x00CF0000);
+        _windows[1].Owned = true;
+
+        var (engine, log) = Build(
+            SetWith(MakeRule("rustdesk")),
+            new Dictionary<nint, WindowInfo>
+            {
+                [1] = Describe(1, title: string.Empty) with { IsApplicationWindow = false },
+            });
+
+        Assert.Equal(ApplyResult.Ignored, await engine.HandleAsync(1, CancellationToken.None));
+        Assert.Empty(_windows.Calls);
+        Assert.Empty(log.Recent());
+    }
+
+    [Fact]
+    public async Task A_destroyed_window_is_forgotten_so_a_recycled_handle_is_placed_again()
+    {
+        // Windows recicla los valores de hwnd. Sin Forget, el handle quedaba
+        // para siempre en el conjunto de "ya colocadas": la ventana NUEVA que
+        // hereda ese valor se considera ya colocada y no se coloca nunca, sin
+        // error ni linea de log. Ademas el conjunto crecia sin techo en un
+        // proceso que corre todo el dia.
+        _windows.Add(1, Rect.FromLtrb(100, 100, 900, 700), 0x00CF0000);
+        _windows.SetObservedBounds(1, FakeMonitorSystem.Right.WorkArea);
+
+        var (engine, _) = Build(
+            SetWith(MakeRule("rustdesk")),
+            new Dictionary<nint, WindowInfo> { [1] = Describe(1) });
+
+        Assert.Equal(ApplyResult.Applied, await engine.HandleAsync(1, CancellationToken.None));
+
+        // Sin destruirla, el segundo intento se saltea: es lo que deja mover la
+        // ventana a mano sin que MonSelect la devuelva a su sitio.
+        Assert.Equal(ApplyResult.Ignored, await engine.HandleAsync(1, CancellationToken.None));
+
+        engine.Forget(1);
+
+        Assert.Equal(ApplyResult.Applied, await engine.HandleAsync(1, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Apply_first_places_again_when_the_pid_is_recycled_by_a_new_instance()
+    {
+        // apply: first recordaba (regla, pid). Cerrar la app y reabrirla podia
+        // caer en un pid ya anotado y la regla ignoraba la ventana nueva para
+        // siempre. La clave lleva el instante de arranque para que dos
+        // instancias distintas nunca se confundan.
+        _windows.Add(1, Rect.FromLtrb(100, 100, 900, 700), 0x00CF0000);
+        _windows.SetObservedBounds(1, FakeMonitorSystem.Right.WorkArea);
+
+        var described = new Dictionary<nint, WindowInfo> { [1] = Describe(1) };
+        var styles = new StyleStore(Path.Combine(_dir.FullName, "borderless.json"));
+        var log = new ApplyLog();
+        var probe = new RestartableStubProbe(described);
+        var engine = new RuleEngine(
+            probe,
+            new MonitorRegistry(_monitors),
+            new WindowPlacer(_windows, styles),
+            new RetryScheduler(_windows, new NoDelay()),
+            log);
+        engine.UpdateRules(SetWith(MakeRule("rustdesk", apply: ApplyMode.First)));
+
+        Assert.Equal(ApplyResult.Applied, await engine.HandleAsync(1, CancellationToken.None));
+
+        // Segunda ventana del MISMO proceso: apply: first la ignora, como debe.
+        _windows.Add(2, Rect.FromLtrb(100, 100, 900, 700), 0x00CF0000);
+        described[2] = Describe(2);
+        Assert.Equal(ApplyResult.Ignored, await engine.HandleAsync(2, CancellationToken.None));
+
+        // El proceso muere y otro arranca reusando el pid: instancia distinta,
+        // asi que la regla tiene que volver a colocar.
+        probe.StartTicks = 999;
+        _windows.Add(3, Rect.FromLtrb(100, 100, 900, 700), 0x00CF0000);
+        _windows.SetObservedBounds(3, FakeMonitorSystem.Right.WorkArea);
+        described[3] = Describe(3);
+
+        Assert.Equal(ApplyResult.Applied, await engine.HandleAsync(3, CancellationToken.None));
+    }
+
+    /// <summary>Como StubProbe, pero el instante de arranque lo mueve el test.</summary>
+    private sealed class RestartableStubProbe(Dictionary<nint, WindowInfo> windows) : IWindowDescriber
+    {
+        public long StartTicks { get; set; } = 1;
+
+        public WindowInfo? Describe(nint handle)
+            => windows.TryGetValue(handle, out var info) ? info : null;
+
+        public long StartTicksOf(uint pid) => StartTicks;
+
+        public int MeasureContentInset(nint handle) => 0;
+    }
 }

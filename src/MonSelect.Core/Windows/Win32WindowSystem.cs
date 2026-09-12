@@ -37,6 +37,12 @@ public sealed class Win32WindowSystem : IWindowSystem
     public uint GetStyle(nint handle)
         => (uint)NativeMethods.GetWindowLongPtr(handle, GwlIndex.Style).ToInt64();
 
+    public uint GetExStyle(nint handle)
+        => (uint)NativeMethods.GetWindowLongPtr(handle, GwlIndex.ExStyle).ToInt64();
+
+    public bool HasOwner(nint handle)
+        => NativeMethods.GetWindow(handle, NativeMethods.GW_OWNER) != 0;
+
     public void SetStyle(nint handle, uint style)
         => NativeMethods.SetWindowLongPtr(handle, GwlIndex.Style, (nint)style);
 

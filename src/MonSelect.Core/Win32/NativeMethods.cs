@@ -100,12 +100,14 @@ internal static class NativeMethods
     internal static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
 
     internal const uint GW_CHILD = 5;
+    internal const uint GW_OWNER = 4;
     internal const uint GW_HWNDNEXT = 2;
 
     [DllImport("user32.dll")]
     internal static extern nint GetWindow(nint hwnd, uint cmd);
 
     internal const uint EVENT_OBJECT_SHOW = 0x8002;
+    internal const uint EVENT_OBJECT_DESTROY = 0x8001;
     internal const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
     internal const uint WINEVENT_OUTOFCONTEXT = 0x0000;
     internal const uint WINEVENT_SKIPOWNPROCESS = 0x0002;

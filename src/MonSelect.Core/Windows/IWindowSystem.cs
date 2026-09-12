@@ -28,6 +28,15 @@ public interface IWindowSystem
     /// </summary>
     void SetSquareCorners(nint handle);
     uint GetStyle(nint handle);
+
+    /// <summary>Extended style (GWL_EXSTYLE). Ver <c>StyleMath.IsApplicationWindow</c>.</summary>
+    uint GetExStyle(nint handle);
+
+    /// <summary>
+    /// True si la ventana tiene dueño (<c>GetWindow(hwnd, GW_OWNER)</c>).
+    /// Menús, diálogos y popups lo tienen; una ventana principal no.
+    /// </summary>
+    bool HasOwner(nint handle);
     void SetStyle(nint handle, uint style);
 
     /// <summary>SetWindowPos con SWP_FRAMECHANGED, para que el cambio de style se aplique.</summary>

@@ -19,8 +19,15 @@ public sealed class RuleEngine(
     private readonly Lock _gate = new();
     private RuleSet _set = RuleSet.Empty;
 
-    /// <summary>Ventanas ya vistas por reglas con apply: first, por proceso.</summary>
-    private readonly HashSet<(string RuleName, uint Pid)> _firstSeen = new();
+    /// <summary>
+    /// Ventanas ya vistas por reglas con apply: first, por instancia de proceso.
+    ///
+    /// La clave lleva el instante de arranque además del pid porque Windows
+    /// recicla pids: sin eso, cerrar la app y volver a abrirla podía caer en un
+    /// pid ya anotado, y la regla ignoraba la ventana nueva para siempre — sin
+    /// error, sin línea de log que lo explique.
+    /// </summary>
+    private readonly HashSet<(string RuleName, uint Pid, long StartTicks)> _firstSeen = new();
 
     /// <summary>Próximo índice de monitor para cada regla con apply: rotate.</summary>
     private readonly Dictionary<string, int> _rotation = new();
@@ -106,6 +113,18 @@ public sealed class RuleEngine(
             if (info is null)
                 return ApplyResult.NoMatch;
 
+            // Las reglas matchean por exe + class, y eso no distingue la
+            // ventana principal de las auxiliares que su framework crea:
+            // Chrome_WidgetWin_1 es la clase de TODO widget top-level de
+            // Chromium —el menú del icono de bandeja incluido— y SunAwtFrame la
+            // de todo java.awt.Frame. Sin este filtro una regla escrita para la
+            // ventana principal le pega a todas. Ver StyleMath.IsApplicationWindow.
+            //
+            // No se loguea. Estas ventanas aparecen de a decenas por minuto y
+            // una línea por cada una tapa el log justo cuando hace falta leerlo.
+            if (!info.IsApplicationWindow)
+                return ApplyResult.Ignored;
+
             RuleSet set;
             lock (_gate)
                 set = _set;
@@ -162,8 +181,11 @@ public sealed class RuleEngine(
 
             try
             {
+                // Mismo filtro que el camino automático: "probar esta regla"
+                // no puede ser la puerta por la que se cuela una ventana
+                // auxiliar. Ver HandleCoreAsync.
                 var info = probe.Describe(handle);
-                if (info is null || !RuleMatcher.Matches(rule, info))
+                if (info is null || !info.IsApplicationWindow || !RuleMatcher.Matches(rule, info))
                     continue;
 
                 var result = await ApplyRuleToWindowAsync(info, rule, set, ct).ConfigureAwait(false);
@@ -193,11 +215,13 @@ public sealed class RuleEngine(
     private async Task<ApplyResult> ApplyRuleToWindowAsync(
         WindowInfo info, Rule rule, RuleSet set, CancellationToken ct)
     {
+        var startTicks = probe.StartTicksOf(info.ProcessId);
+
         if (rule.Apply == ApplyMode.First)
         {
             lock (_gate)
             {
-                if (!_firstSeen.Add((rule.Name, info.ProcessId)))
+                if (!_firstSeen.Add((rule.Name, info.ProcessId, startTicks)))
                     return Record(info, rule, ApplyResult.Ignored, 0, "ya se colocó la primera ventana");
             }
         }
@@ -216,8 +240,6 @@ public sealed class RuleEngine(
 
         var target = PlacementCalculator.Compute(
             monitor, rule.Place.State, rule.Place.Rect, info.Bounds, set.RectSpace);
-
-        var startTicks = probe.StartTicksOf(info.ProcessId);
 
         // Bleed explícito (incluido 0, "nunca compensar") pisa la medición;
         // "auto" (null) mide contra la ventana real una sola vez, antes del
@@ -301,10 +323,26 @@ public sealed class RuleEngine(
         return result;
     }
 
-    /// <summary>Olvida el estado de apply: first cuando un proceso muere.</summary>
-    public void ForgetProcess(uint pid)
+    /// <summary>
+    /// Olvida una ventana que Windows destruyó. Se llama desde el evento de
+    /// destrucción, y arregla dos cosas que el conjunto de ventanas ya colocadas
+    /// no podía resolver solo:
+    ///
+    ///  - crecía sin techo. MonSelect corre todo el día como tarea programada y
+    ///    nunca sacaba un handle, así que el conjunto sólo se vaciaba al recargar
+    ///    la config;
+    ///  - Windows RECICLA los valores de hwnd. Uno reciclado que quedó adentro
+    ///    hace que la ventana nueva se considere "ya colocada" y no se coloque
+    ///    nunca — el mismo modo de fallar callado que el resto de este archivo
+    ///    trata de eliminar.
+    ///
+    /// El estado de apply: first no se toca acá: ya lleva el instante de arranque
+    /// del proceso en la clave, así que un pid reciclado no lo confunde y no
+    /// depende de que nadie avise nada.
+    /// </summary>
+    public void Forget(nint handle)
     {
         lock (_gate)
-            _firstSeen.RemoveWhere(key => key.Pid == pid);
+            _placed.Remove(handle);
     }
 }

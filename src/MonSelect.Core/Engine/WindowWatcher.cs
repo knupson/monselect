@@ -50,7 +50,32 @@ public sealed class WindowWatcher : IDisposable
     private Thread? _hookThread;
     private Thread? _placementThread;
     private uint _hookThreadId;
-    private nint _hook;
+
+    /// <summary>
+    /// Un hook por evento, no uno solo. <c>SetWinEventHook</c> toma un RANGO
+    /// (eventMin..eventMax), no una lista: pedir
+    /// <c>SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_SHOW)</c>
+    /// —0x0003 a 0x8002— engancha los 32.768 ids que hay en el medio, con
+    /// <c>EVENT_OBJECT_CREATE</c> (0x8000) entre ellos. Eso tenía dos
+    /// consecuencias, las dos malas:
+    ///
+    ///  - las reglas se evaluaban en CREATE, ANTES de que la app escriba su
+    ///    título, así que toda entrada del log salía con la columna de título
+    ///    vacía y una regla con <c>title:</c> no podía matchear en ese momento;
+    ///  - en CREATE la ventana todavía no fue mostrada, y aplicarle
+    ///    <c>state: maximized</c> implica <c>SW_MAXIMIZE</c>, que la HACE
+    ///    visible. MonSelect llegó a mostrar ventanas auxiliares que su app
+    ///    nunca quiso mostrar (el <c>Frame("PopupMessageWindow")</c> que Java
+    ///    realiza con addNotify() para el icono de bandeja), y a maximizar el
+    ///    widget del menú contextual de una app Electron, que comparte la clase
+    ///    <c>Chrome_WidgetWin_1</c> con su ventana principal.
+    ///
+    /// Medido en el equipo del usuario: 34k-53k entradas de log por día con el
+    /// rango, y 61 de 61 aplicaciones de la regla "claude" cayeron sobre
+    /// ventanas sin título.
+    /// </summary>
+    private readonly nint[] _hooks = new nint[3];
+
     private int _disposed;
 
     // Windows deja de invocar un hook out-of-context que alguna vez tardó
@@ -58,8 +83,17 @@ public sealed class WindowWatcher : IDisposable
     // sigue bombeando, y no llega ni un evento más. Diagnosticado con un volcado
     // del proceso colgado: ningún hilo bloqueado, hook mudo. La única defensa
     // es re-armarlo cuando lleva demasiado tiempo callado.
-    private const uint WatchdogIntervalMs = 15_000;
-    private const long HookSilenceThresholdMs = 30_000;
+    private const uint WatchdogIntervalMs = 60_000;
+
+    // 30 s alcanzaban cuando el hook enganchaba un rango entero de eventos y
+    // llegaban decenas de miles por día: cualquier silencio de esa duración era
+    // anormal. Ahora sólo llegan FOREGROUND, SHOW y DESTROY, y cinco minutos sin
+    // abrir, cerrar ni cambiar de ventana es un escritorio en uso normal —
+    // alguien leyendo. Con el umbral viejo el watchdog re-armaría el hook cada
+    // minuto sin motivo, y cada re-armado es una ventana (chica, pero real)
+    // donde un evento se pierde. El precio de subirlo es que un hook realmente
+    // mudo tarda hasta cinco minutos en revivir, en vez de treinta segundos.
+    private const long HookSilenceThresholdMs = 300_000;
     private long _lastEventTicks;
 
     // El delegate se guarda en un campo para que el GC no lo mueva ni lo
@@ -70,6 +104,17 @@ public sealed class WindowWatcher : IDisposable
 
     /// <summary>Se dispara en el hilo de colocación, con el hwnd de la ventana que apareció.</summary>
     public event Action<nint>? WindowAppeared;
+
+    /// <summary>
+    /// Se dispara en el hilo de colocación cuando Windows destruye una ventana.
+    /// Existe para que nadie tenga que adivinar cuándo un hwnd dejó de ser
+    /// válido: los valores de hwnd se RECICLAN, así que cualquier conjunto que
+    /// los guarde (ver <c>RuleEngine.Forget</c>) miente en cuanto uno se reusa.
+    /// El manejador tiene que ser O(1) y no tocar ventanas: estos eventos llegan
+    /// con la misma frecuencia con la que se abren y cierran, y comparten la
+    /// cola con las colocaciones.
+    /// </summary>
+    public event Action<nint>? WindowDestroyed;
 
     public void Start()
     {
@@ -110,7 +155,7 @@ public sealed class WindowWatcher : IDisposable
         _callback = OnWinEvent;
         _callbackHandle = GCHandle.Alloc(_callback);
 
-        _hook = InstallHook();
+        InstallHooks();
         Interlocked.Exchange(ref _lastEventTicks, Environment.TickCount64);
         var watchdogTimer = NativeMethods.SetTimer(0, 0, WatchdogIntervalMs, 0);
 
@@ -134,18 +179,39 @@ public sealed class WindowWatcher : IDisposable
         if (watchdogTimer != 0)
             NativeMethods.KillTimer(0, watchdogTimer);
 
-        if (_hook != 0)
-            NativeMethods.UnhookWinEvent(_hook);
+        UnhookAll();
     }
 
-    private nint InstallHook() => NativeMethods.SetWinEventHook(
-        NativeMethods.EVENT_SYSTEM_FOREGROUND,
-        NativeMethods.EVENT_OBJECT_SHOW,
+    private void InstallHooks()
+    {
+        _hooks[0] = InstallHook(NativeMethods.EVENT_SYSTEM_FOREGROUND);
+        _hooks[1] = InstallHook(NativeMethods.EVENT_OBJECT_SHOW);
+        _hooks[2] = InstallHook(NativeMethods.EVENT_OBJECT_DESTROY);
+    }
+
+    /// <summary>
+    /// Un único evento: eventMin y eventMax iguales. Ver el comentario de
+    /// <see cref="_hooks"/> para por qué no se piden los dos con un solo hook.
+    /// </summary>
+    private nint InstallHook(uint eventId) => NativeMethods.SetWinEventHook(
+        eventId,
+        eventId,
         0,
         _callback!,
         0,
         0,
         NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS);
+
+    private void UnhookAll()
+    {
+        for (var i = 0; i < _hooks.Length; i++)
+        {
+            if (_hooks[i] != 0)
+                NativeMethods.UnhookWinEvent(_hooks[i]);
+
+            _hooks[i] = 0;
+        }
+    }
 
     /// <summary>
     /// Corre en el hilo del hook, que es el único que puede desinstalarlo.
@@ -159,10 +225,8 @@ public sealed class WindowWatcher : IDisposable
         if (silentMs < HookSilenceThresholdMs)
             return;
 
-        if (_hook != 0)
-            NativeMethods.UnhookWinEvent(_hook);
-
-        _hook = InstallHook();
+        UnhookAll();
+        InstallHooks();
         Interlocked.Exchange(ref _lastEventTicks, Environment.TickCount64);
 
         Console.Error.WriteLine($"[watcher] hook re-armado tras {silentMs} ms sin eventos.");
@@ -174,6 +238,20 @@ public sealed class WindowWatcher : IDisposable
         // Sólo interesa la ventana en sí, no sus controles hijos.
         if (idObject != NativeMethods.OBJID_WINDOW || idChild != NativeMethods.CHILDID_SELF)
             return;
+
+        // La destrucción se resuelve antes del chequeo de abajo: para cuando
+        // llega el evento la ventana YA no existe, así que IsWindow devuelve
+        // false y el filtro de "ventana viva" se lo comería justo a él — que es
+        // el único evento que sirve precisamente porque la ventana murió.
+        if (eventType == NativeMethods.EVENT_OBJECT_DESTROY)
+        {
+            if (hwnd == 0)
+                return;
+
+            Interlocked.Exchange(ref _lastEventTicks, Environment.TickCount64);
+            _placementQueue.Add(() => WindowDestroyed?.Invoke(hwnd));
+            return;
+        }
 
         if (hwnd == 0 || !NativeMethods.IsWindow(hwnd))
             return;

@@ -22,6 +22,24 @@ public sealed class WindowPlacer(IWindowSystem system, StyleStore styles)
         if (!system.IsWindow(handle))
             return;
 
+        // Invariante, independiente de las reglas: MonSelect mueve ventanas, no
+        // las muestra. SetWindowPlacement fija showCmd, y un showCmd de
+        // Normal/Maximized/Minimized contra una ventana oculta la hace
+        // aparecer en pantalla. Ninguna regla puede pedir eso: el usuario
+        // escribió "poné esta ventana en tal monitor", nunca "creá en pantalla
+        // una ventana que su app decidió no mostrar".
+        //
+        // Es el peor modo de fallar que tuvo este programa. Un
+        // Frame("PopupMessageWindow") que Java realiza con addNotify() para
+        // montar el icono de bandeja nunca se muestra; con state: maximized,
+        // MonSelect lo mostraba en blanco y a pantalla completa.
+        //
+        // Va acá y no sólo en RuleEngine a propósito: éste es el único punto
+        // por el que pasa toda mutación, así que la garantía no depende de que
+        // cada camino nuevo se acuerde de filtrar.
+        if (!system.IsVisible(handle))
+            return;
+
         if (target.StripBorders)
             StripFrame(handle, processId, processStartTicks);
 
