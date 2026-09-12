@@ -303,3 +303,113 @@ Las cuatro son ventanas principales, con título y con hwnd estable.
 
 **Señal de regresión**, si alguna vez vuelve: un `Applied` con la columna de título vacía. Es lo que
 dejaban las auxiliares, y ya no debería aparecer nunca.
+
+---
+
+# Secuela — el menú de bandeja de JDownloader, 2026-09-12 a la tarde
+
+El criterio de arriba no alcanzaba. Síntoma nuevo del usuario: **click derecho en el icono de
+JDownloader en la barra → el menú se abre a pantalla completa**. Los cuatro criterios lo dejaban
+pasar entero, y la firma de la mañana —`Applied` con título vacío— no aparecía: estas líneas traen
+título.
+
+## Lo que el log ya decía
+
+```
+14:35:42  Applied  JDownloader2  0x6D01A2  [JDownloader]  \\.\DISPLAY4 Maximized
+17:10:41  Applied  JDownloader2  0x1508BC  [JDownloader]  \\.\DISPLAY4 Maximized
+17:10:43  Applied  JDownloader2  0x1608BC  [JDownloader]  \\.\DISPLAY4 Maximized
+19:28:51  Applied  JDownloader2  0x420B72  [JDownloader]  \\.\DISPLAY4 Maximized
+```
+
+Cuatro hwnd distintos, todos efímeros —ninguno existe al enumerar el proceso— y ninguno es la
+ventana principal, que es `0x3E0BE4` y se llama `JDownloader 2 - ...`. El título a secas
+`JDownloader` era la pista, pero por sí solo no dice qué clase de ventana es.
+
+## La medición
+
+`--watch-windows` con el menú abriéndose:
+
+```
+19:40:05.613 DESCARTA 0xB1083E vis=NO style=0x860B0000 ex=0x0 SunAwtFrame "JDownloader" 326x417 (1537,626)
+19:40:05.617 EVALUA   0xB1083E vis=si style=0x960B0000 ex=0x0 SunAwtFrame "JDownloader" 326x417 (1537,626)
+```
+
+Nace oculta y **4 ms** después se muestra, ya en su tamaño y junto al cursor. Ahí el motor la
+evaluaba y la regla la maximizaba.
+
+| | style | qué tiene |
+|---|---|---|
+| menú de bandeja | `0x960B0000` | `WS_POPUP`, **sin** `WS_CAPTION`, sin `WS_THICKFRAME`, sin dueño, exstyle 0 |
+| ventana principal | `0x17CF0000` | `WS_CAPTION` + `WS_THICKFRAME`, **sin** `WS_POPUP` |
+
+El menú de JDownloader no es un menú de Windows: es un `java.awt.Frame` que la aplicación dibuja por
+su cuenta, de la misma clase `SunAwtFrame` que su ventana principal. Por eso `exe` + `class` no los
+distingue, y por eso ninguno de los cuatro criterios servía — es visible de verdad, no tiene dueño,
+no es toolwindow y no es hija.
+
+## El quinto criterio
+
+`WS_POPUP` **sin** `WS_CAPTION` → no es ventana de aplicación. Una ventana así no tiene por dónde
+agarrarla ni botón de maximizar: no es algo que una persona acomode en un monitor.
+
+**Las dos condiciones juntas, nunca cada una por su lado.** Medido contra las ventanas vivas de este
+escritorio:
+
+- exigir `WS_CAPTION` a secas se comería los juegos en borderless — Diablo Immortal es `0x15000000`,
+  sin caption y sin `WS_POPUP`;
+- descartar todo `WS_POPUP` se comería el marco de las apps de Store — `ApplicationFrameWindow` es
+  `0x95CF0000`, popup **con** caption.
+
+Con la conjunción, de todas las ventanas visibles del escritorio sólo caen dos `Windows.UI.Core.CoreWindow`
+(el contenido de Configuración y el host de entrada de texto), que el motor evaluaba al pedo. Ninguna
+ventana con regla cambia de veredicto.
+
+`WS_EX_APPWINDOW` le gana, igual que a dueño y toolwindow. `visible` y `WS_CHILD` siguen sin ser
+negociables.
+
+## El agujero que abría el criterio nuevo, tapado en el mismo movimiento
+
+`state: borderless` le saca `WS_CAPTION` a la ventana. Una ventana principal que además sea
+`WS_POPUP` quedaría, después de que la tocamos nosotros, idéntica a un menú de bandeja: MonSelect
+dejaría de reconocer como ventana de aplicación **justo a la que está administrando**, sin error a la
+vista.
+
+Por eso `WindowProbe` clasifica con el style **original** de las ventanas que figuran en el
+`StyleStore` — las que desmarcamos nosotros —, validando pid + instante de arranque como el cache de
+exe y command line. La clasificación mira la ventana como la creó su aplicación, no como quedó
+después de que la tocamos.
+
+## Verificado en el escritorio
+
+Cinco aperturas del menú con el build nuevo ya vivo:
+
+```
+19:56:54  DESCARTA 0x780186  326x417 en (1542,626)
+19:56:55  DESCARTA 0x790186  326x417 en (1531,626)
+19:57:10  DESCARTA 0x5D0338  326x417 en (1547,626)
+19:57:11  DESCARTA 0x5E0338  326x417 en (1538,626)
+```
+
+Tamaño propio, junto al cursor. Y la principal sigue administrada en el mismo período:
+`EVALUA 0x3E0BE4 → Applied JDownloader2 → DISPLAY4 Maximized`, 19:57:09.
+
+**Un resto que no es nuestro.** La primera apertura después del reinicio (19:56:53) salió maximizada
+igual, con `style=0x970B0000` — `WS_MAXIMIZE` ya puesto **antes** de que el motor la viera, y el
+motor la descartó. Es JDownloader recordando en su propio `Frame` el estado que le dejó el build
+viejo; Java conserva el `extendedState` aunque recree la ventana nativa. Se limpió sola en la
+apertura siguiente. Si alguna vez reaparece, la firma es esa: maximizada ya en la línea `DESCARTA`,
+sin `Applied` que la acompañe.
+
+## El instrumento
+
+`--watch-windows` ahora imprime el `style` crudo junto al veredicto, y acepta un archivo:
+
+```
+dotnet run --project tools/probe/Probe.csproj -- --watch-windows 2700 C:\ruta\watch.txt
+```
+
+Las dos cosas por el mismo motivo: sin el `style` no se puede elegir qué criterio distingue una
+auxiliar de la principal, que es la única pregunta para la que existe este modo; y las ventanas que
+importan son las efímeras, que aparecen cuando la persona usa el escritorio y no cuando uno mira la
+consola. Escrito a disco, el instrumento se deja corriendo y la evidencia queda esperando.

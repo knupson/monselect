@@ -124,6 +124,12 @@ public static class StyleMath
     ///    las que sí se muestran — menús, popups y paletas. El filtro de
     ///    visibilidad no las toca, porque mientras están en pantalla son
     ///    visibles de verdad.
+    ///  - <c>WS_POPUP</c> sin <c>WS_CAPTION</c> atrapa al menú de bandeja que
+    ///    su aplicación construyó como ventana propia en vez de pedirle el menú
+    ///    a Windows: el de JDownloader es un <c>java.awt.Frame</c>, o sea la
+    ///    misma clase <c>SunAwtFrame</c> que su ventana principal, sin dueño,
+    ///    sin toolwindow y visible de verdad mientras está en pantalla. Los
+    ///    otros criterios lo dejan pasar entero.
     ///
     /// A eso se suma <c>WS_CHILD</c>, que se rechaza siempre: una ventana hija
     /// vive en coordenadas de su padre y colocarla no significa nada.
@@ -152,9 +158,35 @@ public static class StyleMath
         if ((exStyle & (uint)WindowExStyles.AppWindow) != 0)
             return true;
 
+        // Un WS_POPUP sin barra de título no es algo que una persona acomode:
+        // no tiene por dónde agarrarlo ni botón de maximizar que pulsar. Así se
+        // construyen los menús y paneles que una aplicación dibuja por su
+        // cuenta en vez de pedirle el menú a Windows — el del icono de bandeja
+        // de JDownloader, medido el 2026-09-12, es un java.awt.Frame de la
+        // misma clase SunAwtFrame que su ventana principal, así que la regla
+        // escrita para ésta lo maximizaba a pantalla completa.
+        //
+        // Las dos condiciones juntas, y no cada una por su lado: exigir caption
+        // a secas descartaría los juegos en borderless (Diablo Immortal,
+        // 0x15000000, sin caption y sin WS_POPUP), y descartar todo WS_POPUP se
+        // comería el marco de las apps de Store, que es WS_POPUP con caption.
+        if (IsPopupWithoutTitleBar(style))
+            return false;
+
         if ((exStyle & (uint)WindowExStyles.ToolWindow) != 0)
             return false;
 
         return !hasOwner;
     }
+
+    /// <summary>
+    /// True si la ventana es un <c>WS_POPUP</c> al que le falta la barra de
+    /// título. Ojo al usarlo fuera de la clasificación: <c>state: borderless</c>
+    /// deja a una ventana principal con esta misma pinta, y por eso el probe
+    /// clasifica con el style ORIGINAL de las que nosotros desmarcamos —
+    /// ver <c>WindowProbe</c>.
+    /// </summary>
+    private static bool IsPopupWithoutTitleBar(uint style)
+        => (style & (uint)WindowStyles.Popup) != 0
+           && (style & (uint)WindowStyles.Caption) != (uint)WindowStyles.Caption;
 }

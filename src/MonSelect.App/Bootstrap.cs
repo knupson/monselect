@@ -70,7 +70,11 @@ public sealed class Bootstrap : IDisposable
         styles.Load();
         _placer = new WindowPlacer(_windowSystem, styles);
         _monitorRegistry = new MonitorRegistry(_monitorSystem);
-        _probe = new WindowProbe(_windowSystem);
+        // El probe comparte el store con el placer: clasificar una ventana por
+        // el style que le dejamos nosotros haría que MonSelect dejara de
+        // reconocer como ventana de aplicación a las que él mismo dejó sin
+        // marco. Ver WindowProbe.StyleAsCreated.
+        _probe = new WindowProbe(_windowSystem, styles);
 
         Engine = new RuleEngine(
             _probe,

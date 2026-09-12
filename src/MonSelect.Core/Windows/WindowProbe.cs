@@ -17,7 +17,14 @@ public interface IWindowDescriber
 /// line por pid: no cambian mientras el proceso viva, y leer el PEB en cada
 /// evento sería caro.
 /// </summary>
-public sealed class WindowProbe(IWindowSystem system) : IWindowDescriber
+/// <param name="styles">
+/// Los styles originales de las ventanas a las que MonSelect les sacó el marco.
+/// Opcional: sin esto la clasificación sigue andando, sólo que una ventana con
+/// <c>state: borderless</c> que además sea <c>WS_POPUP</c> pasaría por auxiliar
+/// —le falta el <c>WS_CAPTION</c> que le sacamos nosotros— y el motor dejaría
+/// de administrar justo la ventana que está administrando.
+/// </param>
+public sealed class WindowProbe(IWindowSystem system, StyleStore? styles = null) : IWindowDescriber
 {
     private readonly Dictionary<uint, (string? Exe, string? CommandLine, long StartTicks)> _byPid = new();
 
@@ -28,7 +35,7 @@ public sealed class WindowProbe(IWindowSystem system) : IWindowDescriber
 
         NativeMethods.GetWindowThreadProcessId(handle, out var pid);
 
-        var (exe, commandLine, _) = ProcessFacts(pid);
+        var (exe, commandLine, startTicks) = ProcessFacts(pid);
         var style = system.GetStyle(handle);
         var bounds = system.GetBounds(handle);
         var visible = system.IsVisible(handle);
@@ -45,7 +52,32 @@ public sealed class WindowProbe(IWindowSystem system) : IWindowDescriber
             CurrentState(style),
             visible,
             StyleMath.IsApplicationWindow(
-                visible, system.HasOwner(handle), style, system.GetExStyle(handle)));
+                visible,
+                system.HasOwner(handle),
+                StyleAsCreated(handle, pid, startTicks, style),
+                system.GetExStyle(handle)));
+    }
+
+    /// <summary>
+    /// El style que la aplicación le puso a su ventana, no el que quedó después
+    /// de que nosotros la tocáramos. Sólo difiere en las ventanas a las que
+    /// <c>state: borderless</c> les sacó caption y thickframe: clasificar por lo
+    /// que vemos ahí haría que MonSelect dejara de reconocer como ventana de
+    /// aplicación a una que él mismo está administrando.
+    ///
+    /// El registro tiene que ser de ESTA instancia del proceso. Windows recicla
+    /// pids y handles, y un registro viejo rescataría a la ventana equivocada —
+    /// el mismo motivo por el que el cache de exe y command line se valida
+    /// contra el instante de arranque.
+    /// </summary>
+    private uint StyleAsCreated(nint handle, uint pid, long startTicks, uint current)
+    {
+        if (styles is null || !styles.TryGet(handle, out var record))
+            return current;
+
+        return record.ProcessId == pid && record.ProcessStartTicks == startTicks
+            ? record.OriginalStyle
+            : current;
     }
 
     public long StartTicksOf(uint pid) => ProcessFacts(pid).StartTicks;

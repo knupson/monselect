@@ -131,4 +131,51 @@ public class NativeTypesTests
             style: (uint)WindowStyles.Child,
             exStyle: (uint)WindowExStyles.AppWindow));
     }
+
+    [Fact]
+    public void A_popup_without_a_title_bar_is_not_an_application_window()
+    {
+        // El menu del icono de bandeja de JDownloader, medido el 2026-09-12 con
+        // --watch-windows: nace oculto y 4 ms despues se muestra junto al cursor,
+        // 326x417. Es un java.awt.Frame de verdad, asi que la clase es
+        // SunAwtFrame igual que la ventana principal; y no tiene dueno, no es
+        // toolwindow, no es hija y es visible de verdad mientras esta en
+        // pantalla. Ninguno de los otros criterios lo toca: sin este, la regla
+        // escrita para la ventana principal lo maximizaba a pantalla completa.
+        Assert.False(StyleMath.IsApplicationWindow(
+            visible: true, hasOwner: false, style: 0x960B0000, exStyle: 0));
+    }
+
+    [Fact]
+    public void A_popup_that_does_have_a_title_bar_is_an_application_window()
+    {
+        // ApplicationFrameWindow (el marco de las apps de Store) es WS_POPUP y
+        // tiene barra de titulo: es una ventana principal como cualquier otra.
+        // Lo que descalifica a un popup es no tener por donde agarrarlo.
+        Assert.True(StyleMath.IsApplicationWindow(
+            visible: true, hasOwner: false, style: 0x95CF0000, exStyle: 0));
+    }
+
+    [Fact]
+    public void A_window_without_a_title_bar_that_is_not_a_popup_stays_an_application_window()
+    {
+        // Diablo Immortal en borderless: 0x15000000, sin caption y sin
+        // thickframe, pero sin WS_POPUP. Es una ventana principal y hay que
+        // poder colocarla. El criterio es la conjuncion de las dos cosas —
+        // exigir caption a secas se comeria todos los juegos.
+        Assert.True(StyleMath.IsApplicationWindow(
+            visible: true, hasOwner: false, style: 0x15000000, exStyle: 0));
+    }
+
+    [Fact]
+    public void WS_EX_APPWINDOW_wins_over_a_popup_without_a_title_bar()
+    {
+        // Misma regla que con dueno y toolwindow: una ventana que se declara
+        // principal se respeta. Visible y WS_CHILD siguen sin ser negociables.
+        Assert.True(StyleMath.IsApplicationWindow(
+            visible: true,
+            hasOwner: false,
+            style: 0x960B0000,
+            exStyle: (uint)WindowExStyles.AppWindow));
+    }
 }

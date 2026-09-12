@@ -35,8 +35,20 @@ if (args.Contains("--check-rules"))
 // ventana principal y no a las auxiliares de su framework.
 if (args.Contains("--watch-windows"))
 {
-    var secondsArg = args.SkipWhile(a => a != "--watch-windows").Skip(1).FirstOrDefault();
-    var seconds = int.TryParse(secondsArg, out var parsed) ? parsed : 60;
+    var rest = args.SkipWhile(a => a != "--watch-windows").Skip(1).ToArray();
+    var seconds = int.TryParse(rest.FirstOrDefault(), out var parsed) ? parsed : 60;
+
+    // Archivo opcional. Las ventanas que importan son las efímeras —un menú de
+    // bandeja vive lo que dura el click— y aparecen cuando la persona está
+    // usando el escritorio, no cuando uno mira la consola. Escrito a disco, el
+    // instrumento se deja corriendo y la evidencia queda esperando.
+    var outPath = rest.Skip(1).FirstOrDefault(a => !a.StartsWith("--"));
+    StreamWriter? sink = null;
+    if (outPath is not null)
+    {
+        sink = new StreamWriter(outPath, append: true) { AutoFlush = true };
+        sink.WriteLine($"# --watch-windows {DateTimeOffset.Now:O} durante {seconds}s");
+    }
 
     var system = new Win32WindowSystem();
     var probe = new WindowProbe(system);
@@ -52,17 +64,25 @@ if (args.Contains("--watch-windows"))
         var exStyle = system.GetExStyle(hwnd);
         var verdict = info.IsApplicationWindow ? "EVALUA " : "DESCARTA";
 
-        Console.WriteLine(
-            $"{verdict} 0x{hwnd.ToInt64():X8} vis={(info.IsVisible ? "si" : "NO")} " +
-            $"dueno={(owned ? "SI" : "no")} ex=0x{exStyle:X8} " +
+        // El style crudo va junto al veredicto: sin él no se puede decidir qué
+        // criterio distingue una auxiliar de la ventana principal, que es
+        // exactamente la pregunta para la que existe este modo.
+        var line =
+            $"{DateTimeOffset.Now:HH:mm:ss.fff} {verdict} 0x{hwnd.ToInt64():X8} " +
+            $"vis={(info.IsVisible ? "si" : "NO")} dueno={(owned ? "SI" : "no")} " +
+            $"style=0x{system.GetStyle(hwnd):X8} ex=0x{exStyle:X8} " +
             $"class={info.ClassName} title=\"{info.Title}\" " +
-            $"exe={Path.GetFileName(info.ExePath) ?? "?"} bounds={info.Bounds}");
+            $"exe={Path.GetFileName(info.ExePath) ?? "?"} bounds={info.Bounds}";
+
+        Console.WriteLine(line);
+        sink?.WriteLine(line);
     };
 
     watcher.Start();
     Console.WriteLine($"--watch-windows: {seconds}s. Usa el escritorio normalmente.");
     Thread.Sleep(TimeSpan.FromSeconds(seconds));
     Console.WriteLine("fin");
+    sink?.Dispose();
     return;
 }
 
