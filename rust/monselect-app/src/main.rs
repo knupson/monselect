@@ -104,6 +104,15 @@ fn run_resident(open_gui: bool) -> i32 {
     let controller = TrayController::new(bootstrap.clone());
     let tray_host = TrayHost::new(bootstrap.clone(), controller.clone());
 
+    let ctrl_listen = controller.clone();
+    if let Err(error) =
+        resident_guard::listen_open_gui(move || ctrl_listen.send(UiCommand::OpenGui))
+    {
+        controller.send(UiCommand::Warning(format!(
+            "MonSelect --gui no va a poder abrir esta ventana desde otra instancia: {error}"
+        )));
+    }
+
     if open_gui {
         controller.send(UiCommand::OpenGui);
     }

@@ -331,20 +331,28 @@ impl RuleEditorDialogState {
                         let right_w = (total_w - 16.0 - left_w).max(280.0);
 
                         ui.horizontal_top(|ui| {
-                            ui.allocate_ui(egui::Vec2::new(left_w, body_height), |ui| {
-                                ScrollArea::vertical()
-                                    .id_salt("rule_editor_left")
-                                    .max_height(body_height)
-                                    .show(ui, |ui| {
-                                        changed |= self.render_left_column(ui);
-                                    });
-                            });
+                            ui.allocate_ui_with_layout(
+                                egui::Vec2::new(left_w, body_height),
+                                Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    ScrollArea::vertical()
+                                        .id_salt("rule_editor_left")
+                                        .max_height(body_height)
+                                        .show(ui, |ui| {
+                                            changed |= self.render_left_column(ui);
+                                        });
+                                },
+                            );
 
                             ui.add_space(16.0);
 
-                            ui.allocate_ui(egui::Vec2::new(right_w, body_height), |ui| {
-                                self.render_right_column(ui, body_height);
-                            });
+                            ui.allocate_ui_with_layout(
+                                egui::Vec2::new(right_w, body_height),
+                                Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    self.render_right_column(ui, body_height);
+                                },
+                            );
                         });
                     });
 
@@ -677,10 +685,15 @@ impl RuleEditorDialogState {
                     .id_salt("rule_editor_yaml")
                     .max_height(yaml_h)
                     .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(&self.yaml_preview)
-                                .font(FontId::new(11.5, FontFamily::Monospace))
-                                .color(tokens::TEXT),
+                        // Sin cortar líneas: como el TextBlock del C# dentro de un
+                        // ScrollViewer horizontal.
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&self.yaml_preview)
+                                    .font(FontId::new(11.5, FontFamily::Monospace))
+                                    .color(tokens::TEXT),
+                            )
+                            .wrap_mode(egui::TextWrapMode::Extend),
                         );
                     });
             });
@@ -695,11 +708,17 @@ fn field_label(ui: &mut egui::Ui, text: &str) {
 fn criterion_row(ui: &mut egui::Ui, label: &str, checked: &mut bool, value: &mut String) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
-        ui.allocate_ui(egui::Vec2::new(80.0, 22.0), |ui| {
-            if ui.checkbox(checked, label).changed() {
-                changed = true;
-            }
-        });
+        ui.allocate_ui_with_layout(
+            egui::Vec2::new(80.0, 22.0),
+            Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                // Ancho fijo para que todos los cuadros arranquen alineados.
+                ui.set_min_width(80.0);
+                if ui.checkbox(checked, label).changed() {
+                    changed = true;
+                }
+            },
+        );
         let enabled = *checked;
         ui.add_enabled_ui(enabled, |ui| {
             if ui

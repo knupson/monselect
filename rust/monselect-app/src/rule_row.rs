@@ -25,7 +25,7 @@ impl RuleRow {
     pub fn from(rule: Rule, open_windows: Option<&[WindowInfo]>) -> Self {
         let mut parts = Vec::new();
         if let Some(exe) = &rule.criteria.exe {
-            parts.push(format!("exe: {}", file_name_of_path(exe)));
+            parts.push(format!("exe: {}", exe_label(exe)));
         }
         if let Some(cls) = &rule.criteria.class_name {
             parts.push(format!("class: {cls}"));
@@ -70,4 +70,33 @@ fn count_matches(rule: &Rule, open_windows: &[WindowInfo]) -> usize {
         .iter()
         .filter(|w| rules::matches(rule, w))
         .count()
+}
+
+/// Un exe entre barras es una regex: mostrar el nombre de archivo de un patrón
+/// da vacío (termina en '/'), así que se muestra el patrón completo.
+fn exe_label(exe: &str) -> &str {
+    if exe.len() > 2 && exe.starts_with('/') && exe.ends_with('/') {
+        exe
+    } else {
+        file_name_of_path(exe)
+    }
+}
+
+#[cfg(test)]
+mod exe_label_tests {
+    use super::exe_label;
+
+    #[test]
+    fn a_path_shows_its_file_name() {
+        assert_eq!(
+            "chrome.exe",
+            exe_label("C:/Program Files/Google/Chrome/Application/chrome.exe")
+        );
+    }
+
+    #[test]
+    fn a_regex_shows_the_whole_pattern() {
+        let pattern = r"/^C:\\Program Files\\WindowsApps\\Claude_[\d.]+_x64__pzs8sxrjxfjjc\\app\\claude\.exe$/";
+        assert_eq!(pattern, exe_label(pattern));
+    }
 }

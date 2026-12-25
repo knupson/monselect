@@ -2,14 +2,24 @@ use crate::gui_window::show_info_box;
 use windows::{
     Win32::{
         Foundation::{
-            CloseHandle, ERROR_ALREADY_EXISTS, ERROR_NO_MORE_FILES, GetLastError, HANDLE,
+            CloseHandle, ERROR_ALREADY_EXISTS, ERROR_NO_MORE_FILES, GetLastError, HANDLE, HLOCAL,
+            LocalFree, WAIT_OBJECT_0,
+        },
+        Security::{
+            Authorization::{
+                ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+            },
+            PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
         },
         System::{
             Diagnostics::ToolHelp::{
                 CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
                 TH32CS_SNAPPROCESS,
             },
-            Threading::{CreateMutexW, ReleaseMutex},
+            Threading::{
+                CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, ReleaseMutex,
+                SetEvent, WaitForSingleObject,
+            },
         },
     },
     core::w,
@@ -87,7 +97,8 @@ fn csharp_running() -> windows::core::Result<bool> {
 
 pub fn acquire(open_gui: bool) -> windows::core::Result<Option<ResidentGuard>> {
     unsafe {
-        let handle = CreateMutexW(None, true, w!("Local\\MonSelect.Resident"))?;
+        let shared = SharedAttributes::new()?;
+        let handle = CreateMutexW(Some(shared.get()), true, w!("Local\\MonSelect.Resident"))?;
         let already_held = GetLastError() == ERROR_ALREADY_EXISTS;
         let csharp = match csharp_running() {
             Ok(running) => running,
@@ -106,11 +117,96 @@ pub fn acquire(open_gui: bool) -> windows::core::Result<Option<ResidentGuard>> {
                     let _ = ReleaseMutex(handle);
                 }
                 let _ = CloseHandle(handle);
+                // --gui con la residente viva: que ella abra su ventana.
+                if already_held && !csharp && open_gui && signal_open_gui() {
+                    return Ok(None);
+                }
                 if let Some(message) = message {
                     show_info_box("MonSelect", message);
                 }
                 Ok(None)
             }
+        }
+    }
+}
+
+const OPEN_GUI_EVENT: windows::core::PCWSTR = w!("Local\\MonSelect.OpenGui");
+
+/// Avisa a la instancia residente que abra su ventana. Falso si no hay quién escuche.
+fn signal_open_gui() -> bool {
+    unsafe {
+        match OpenEventW(EVENT_MODIFY_STATE, false, OPEN_GUI_EVENT) {
+            Ok(event) => {
+                let ok = SetEvent(event).is_ok();
+                let _ = CloseHandle(event);
+                ok
+            }
+            Err(_) => false,
+        }
+    }
+}
+
+/// La residente escucha el pedido de otra instancia lanzada con --gui.
+/// El evento vive lo que vive el proceso.
+pub fn listen_open_gui(on_signal: impl Fn() + Send + 'static) -> windows::core::Result<()> {
+    let shared = SharedAttributes::new()?;
+    let event = unsafe { CreateEventW(Some(shared.get()), false, false, OPEN_GUI_EVENT)? };
+    let raw = event.0 as isize;
+    std::thread::Builder::new()
+        .name("monselect-open-gui".into())
+        .spawn(move || {
+            let event = HANDLE(raw as *mut _);
+            while unsafe { WaitForSingleObject(event, INFINITE) } == WAIT_OBJECT_0 {
+                on_signal();
+            }
+        })
+        .map_err(|e| windows::core::Error::new(windows::core::HRESULT(-1), e.to_string()))?;
+    Ok(())
+}
+
+/// La residente corre elevada (tarea con RunLevel Highest). Sin este descriptor,
+/// una instancia lanzada desde una consola común no puede abrir el mutex ni el
+/// evento: el DACL por defecto de un token elevado y la etiqueta de integridad
+/// alta se lo niegan. Acceso total a usuarios interactivos, SYSTEM y
+/// administradores; etiqueta de integridad baja sin escritura hacia arriba.
+const SHARED_SDDL: windows::core::PCWSTR =
+    w!("D:(A;;GA;;;IU)(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NW;;;LW)");
+
+struct SharedAttributes {
+    attributes: SECURITY_ATTRIBUTES,
+    descriptor: PSECURITY_DESCRIPTOR,
+}
+
+impl SharedAttributes {
+    fn new() -> windows::core::Result<Self> {
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                SHARED_SDDL,
+                SDDL_REVISION_1,
+                &mut descriptor,
+                None,
+            )?;
+        }
+        Ok(Self {
+            attributes: SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: descriptor.0,
+                bInheritHandle: false.into(),
+            },
+            descriptor,
+        })
+    }
+
+    fn get(&self) -> *const SECURITY_ATTRIBUTES {
+        &self.attributes
+    }
+}
+
+impl Drop for SharedAttributes {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = LocalFree(Some(HLOCAL(self.descriptor.0)));
         }
     }
 }
