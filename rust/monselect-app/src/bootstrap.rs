@@ -369,6 +369,12 @@ impl Bootstrap {
     }
 }
 
+impl Default for Bootstrap {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Drop for Bootstrap {
     fn drop(&mut self) {
         self.shutdown();

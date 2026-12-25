@@ -198,9 +198,9 @@ impl TrayHost {
             .ok();
 
         let ctrl_menu = controller.clone();
-        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             handle_menu_event(&ctrl_menu, event.id().0.as_str());
-        }));
+        })));
 
         let ctrl_tray = controller.clone();
         TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {

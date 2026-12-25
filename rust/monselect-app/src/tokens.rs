@@ -20,10 +20,10 @@ pub const ALARM: Color32 = Color32::from_rgb(0xD2, 0x63, 0x5A);
 pub const ERROR_BG: Color32 = Color32::from_rgb(0x24, 0x14, 0x16);
 
 /// Relleno tenue del acento (`#33E8A33D`) para el interior de una ventana con regla y selección activa.
-pub const ACCENT_FILL: Color32 = Color32::from_rgba_unmultiplied(0xE8, 0xA3, 0x3D, 0x33);
+pub const ACCENT_FILL: Color32 = Color32::from_rgba_premultiplied(46, 33, 12, 51);
 
 /// Hover tenue (`#14E8A33D`) para filas de grillas.
-pub const ROW_HOVER: Color32 = Color32::from_rgba_unmultiplied(0xE8, 0xA3, 0x3D, 0x14);
+pub const ROW_HOVER: Color32 = Color32::from_rgba_premultiplied(18, 13, 5, 20);
 
 pub const UI_FONT: &str = "Segoe UI Variable, Segoe UI";
 pub const MONO_FONT: &str = "Cascadia Mono, Consolas";
