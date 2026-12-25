@@ -239,18 +239,29 @@ pub fn start_ticks(pid: u32) -> i64 {
         if GetProcessTimes(h.0, &mut created, &mut exit, &mut kernel, &mut user).is_err() {
             return 0;
         }
-        let local_ticks = {
-            let mut local = FILETIME::default();
-            if ::windows::Win32::Storage::FileSystem::FileTimeToLocalFileTime(&created, &mut local)
-                .is_err()
-            {
-                return 0;
-            }
-            (((local.dwHighDateTime as u64) << 32) | local.dwLowDateTime as u64) as i64
-        };
-        local_ticks + 504911232000000000
+        local_start_ticks(&created, None).unwrap_or(0)
     }
 }
+fn local_start_ticks(
+    created: &FILETIME,
+    zone: Option<&::windows::Win32::System::Time::DYNAMIC_TIME_ZONE_INFORMATION>,
+) -> Option<i64> {
+    use ::windows::Win32::System::Time::*;
+    let mut utc = SYSTEMTIME::default();
+    let mut local = SYSTEMTIME::default();
+    let mut local_filetime = FILETIME::default();
+    unsafe {
+        FileTimeToSystemTime(created, &mut utc).ok()?;
+        SystemTimeToTzSpecificLocalTimeEx(zone.map(|z| z as *const _), &utc, &mut local).ok()?;
+        SystemTimeToFileTime(&local, &mut local_filetime).ok()?;
+    }
+    // SYSTEMTIME conserva milisegundos; FILETIME y DateTime tienen pasos de 100 ns.
+    let raw = ((created.dwHighDateTime as u64) << 32) | created.dwLowDateTime as u64;
+    let ticks =
+        ((local_filetime.dwHighDateTime as u64) << 32) | local_filetime.dwLowDateTime as u64;
+    Some((ticks + raw % 10_000) as i64 + 504911232000000000)
+}
+
 #[repr(C)]
 #[derive(Default)]
 struct BasicInfo {
@@ -281,6 +292,24 @@ unsafe fn read<T: Default>(h: HANDLE, address: isize) -> Option<T> {
         .ok()?;
         (read == size_of::<T>()).then_some(value)
     }
+}
+fn command_line_buffer(length: u16) -> Vec<u8> {
+    vec![0u8; usize::from(length)]
+}
+fn decode_command_line(bytes: &[u8]) -> String {
+    let units = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| u16::from_le_bytes(*b))
+        .collect::<Vec<_>>();
+    String::from_utf16_lossy(&units)
+}
+fn device_path<'a>(paths: &'a HashMap<String, String>, gdi: &str) -> Option<&'a String> {
+    paths
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(gdi))
+        .map(|(_, path)| path)
 }
 pub fn command_line(pid: u32) -> Option<String> {
     unsafe {
@@ -320,7 +349,7 @@ pub fn command_line(pid: u32) -> Option<String> {
         if line.length == 0 || line.buffer == 0 {
             return None;
         }
-        let mut data = vec![0u16; line.length as usize / 2];
+        let mut data = command_line_buffer(line.length);
         let mut got = 0;
         ReadProcessMemory(
             h.0,
@@ -333,7 +362,7 @@ pub fn command_line(pid: u32) -> Option<String> {
         if got != line.length as usize {
             return None;
         }
-        Some(String::from_utf16_lossy(&data))
+        Some(decode_command_line(&data))
     }
 }
 type ProcessFacts = (Option<String>, Option<String>, i64);
@@ -519,7 +548,7 @@ impl MonitorSystem for Win32MonitorSystem {
                 Some(callback),
                 LPARAM(&mut list as *mut _ as isize),
             );
-            list.into_iter().map(|(gdi,bounds,work_area,is_primary)|{let id=paths.get(&gdi).cloned().unwrap_or_else(||{eprintln!("No se encontró device path para {gdi}; se usa el nombre GDI, que no es estable.");gdi.clone()});MonitorInfo{id:MonitorId(id),gdi_name:gdi,bounds,work_area,is_primary}}).collect()
+            list.into_iter().map(|(gdi,bounds,work_area,is_primary)|{let id=device_path(&paths, &gdi).cloned().unwrap_or_else(||{eprintln!("No se encontró device path para {gdi}; se usa el nombre GDI, que no es estable.");gdi.clone()});MonitorInfo{id:MonitorId(id),gdi_name:gdi,bounds,work_area,is_primary}}).collect()
         }
     }
     fn get_monitor_for_rect(&self, r: Rect) -> Option<MonitorInfo> {
@@ -536,6 +565,94 @@ impl MonitorSystem for Win32MonitorSystem {
             self.get_monitors()
                 .into_iter()
                 .find(|m| m.gdi_name == utf16(&info.szDevice))
+        }
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+    use ::windows::Win32::System::Time::*;
+
+    #[test]
+    fn command_line_buffer_can_hold_every_reported_byte() {
+        for length in [1, 2, 3, 100, u16::MAX] {
+            let data = command_line_buffer(length);
+            assert_eq!(usize::from(length), data.len());
+        }
+    }
+
+    #[test]
+    fn command_line_decoding_ignores_an_incomplete_utf16_unit() {
+        assert_eq!("A", decode_command_line(&[65, 0, 255]));
+        assert_eq!("", decode_command_line(&[255]));
+        assert_eq!("A\0B", decode_command_line(&[65, 0, 0, 0, 66, 0]));
+    }
+
+    #[test]
+    fn gdi_device_path_lookup_ignores_case() {
+        let paths = HashMap::from([(r"\\.\DISPLAY1".into(), "stable".into())]);
+        assert_eq!(
+            Some(&"stable".to_owned()),
+            device_path(&paths, r"\\.\display1")
+        );
+    }
+
+    #[test]
+    fn local_start_ticks_use_dst_at_creation_and_preserve_submilliseconds() {
+        // UTC-5 / UTC-4, sin cambiar la zona del equipo.
+        let mut zone = DYNAMIC_TIME_ZONE_INFORMATION {
+            Bias: 300,
+            StandardBias: 0,
+            DaylightBias: -60,
+            StandardDate: SYSTEMTIME {
+                wMonth: 11,
+                wDay: 1,
+                wDayOfWeek: 0,
+                wHour: 2,
+                ..Default::default()
+            },
+            DaylightDate: SYSTEMTIME {
+                wMonth: 3,
+                wDay: 2,
+                wDayOfWeek: 0,
+                wHour: 2,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for (slot, unit) in zone
+            .TimeZoneKeyName
+            .iter_mut()
+            .zip("Eastern Standard Time".encode_utf16())
+        {
+            *slot = unit;
+        }
+        for (year, month, offset_hours) in [
+            (2026, 1, -5_i64),
+            (2026, 7, -4_i64),
+            (2006, 3, -5_i64),
+            (2007, 3, -4_i64),
+        ] {
+            let utc = SYSTEMTIME {
+                wYear: year,
+                wMonth: month,
+                wDay: 15,
+                wHour: 12,
+                wMilliseconds: 123,
+                ..Default::default()
+            };
+            let mut created = FILETIME::default();
+            unsafe {
+                SystemTimeToFileTime(&utc, &mut created).unwrap();
+            }
+            created.dwLowDateTime += 4567;
+            let raw =
+                (((created.dwHighDateTime as u64) << 32) | created.dwLowDateTime as u64) as i64;
+            assert_eq!(
+                Some(raw + 504911232000000000 + offset_hours * 36_000_000_000),
+                local_start_ticks(&created, Some(&zone))
+            );
         }
     }
 }

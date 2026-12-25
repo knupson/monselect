@@ -106,7 +106,7 @@ pub fn parse(input: &str) -> Result<RuleSet, FormatError> {
             if let Some((_, v)) = set
                 .monitors
                 .iter_mut()
-                .find(|(a, _)| a.eq_ignore_ascii_case(&alias))
+                .find(|(a, _)| monitor_alias_eq(a, &alias))
             {
                 *v = MonitorAlias { path, label };
             } else {
@@ -297,7 +297,11 @@ pub fn render(set: &RuleSet) -> String {
     s
 }
 pub fn load(path: &Path) -> Result<RuleSet, FormatError> {
-    parse(&std::fs::read_to_string(path)?)
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(RuleSet::default()),
+        Err(e) => Err(e.into()),
+    }
 }
 pub fn save(path: &Path, set: &RuleSet) -> Result<(), FormatError> {
     if path.exists() {

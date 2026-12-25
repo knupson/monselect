@@ -98,7 +98,7 @@ impl RuleSet {
     pub fn monitor(&self, alias: &str) -> Option<&MonitorAlias> {
         self.monitors
             .iter()
-            .find(|(k, _)| k.to_uppercase() == alias.to_uppercase())
+            .find(|(k, _)| monitor_alias_eq(k, alias))
             .map(|(_, v)| v)
     }
     pub fn alias_for(&self, id: &MonitorId) -> Option<&str> {
@@ -115,12 +115,127 @@ fn wrapped(p: &str) -> Option<&str> {
         None
     }
 }
-fn regex_matches(p: &str, a: &str, ignore_case: bool) -> bool {
-    regex::RegexBuilder::new(p)
-        .case_insensitive(ignore_case)
-        .build()
-        .is_ok_and(|r| r.is_match(a))
+fn monitor_alias_eq(a: &str, b: &str) -> bool {
+    a.to_uppercase() == b.to_uppercase()
 }
+
+// Sustituto acotado del timeout de 100 ms de .NET: pasos, no tiempo de reloj.
+const REGEX_BACKTRACK_LIMIT: usize = 1_000_000;
+
+fn compile_regex(
+    pattern: &str,
+    ignore_case: bool,
+) -> Result<fancy_regex::Regex, fancy_regex::Error> {
+    fancy_regex::RegexBuilder::new(&dotnet_dollar(pattern))
+        .case_insensitive(ignore_case)
+        .backtrack_limit(REGEX_BACKTRACK_LIMIT)
+        .build()
+}
+
+// Conserva el sujeto completo para lookaround y backreferences. La rama `$`
+// mantiene las opciones (?m) del usuario; la otra agrega el LF final de .NET.
+fn dotnet_dollar(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len());
+    let mut chars = pattern.chars().peekable();
+    let mut in_class = false;
+    let mut class_first = false;
+    let mut class_can_negate = false;
+    let mut verbose = false;
+    let mut scopes = Vec::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                out.push(c);
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+                class_first = false;
+            }
+            '[' if !in_class => {
+                in_class = true;
+                class_first = true;
+                class_can_negate = true;
+                out.push(c);
+            }
+            '^' if in_class && class_first && class_can_negate => {
+                class_can_negate = false;
+                out.push(c);
+            }
+            ']' if in_class && !class_first => {
+                in_class = false;
+                out.push(c);
+            }
+            '$' if !in_class => out.push_str(r"(?:$|(?=\n\z))"),
+            '(' if !in_class && chars.clone().take(2).eq(['?', '#']) => {
+                out.push_str("(?#");
+                chars.next();
+                chars.next();
+                for next in chars.by_ref() {
+                    out.push(next);
+                    if next == ')' {
+                        break;
+                    }
+                }
+            }
+            '#' if !in_class && verbose => {
+                out.push(c);
+                for next in chars.by_ref() {
+                    out.push(next);
+                    if next == '\n' {
+                        break;
+                    }
+                }
+            }
+            '(' if !in_class => {
+                let mut probe = chars.clone();
+                if probe.next() == Some('?') {
+                    let mut flags = String::new();
+                    while probe.peek().is_some_and(|c| "imsxUuRn-".contains(*c)) {
+                        flags.push(probe.next().unwrap());
+                    }
+                    if !flags.is_empty()
+                        && let Some(end @ (':' | ')')) = probe.next()
+                    {
+                        if end == ':' {
+                            scopes.push(verbose);
+                        }
+                        let mut enabled = true;
+                        for flag in flags.chars() {
+                            match flag {
+                                '-' => enabled = false,
+                                'x' => verbose = enabled,
+                                _ => (),
+                            }
+                        }
+                        out.push_str("(?");
+                        out.push_str(&flags);
+                        out.push(end);
+                        chars = probe;
+                        continue;
+                    }
+                }
+                scopes.push(verbose);
+                out.push(c);
+            }
+            ')' if !in_class => {
+                if let Some(previous) = scopes.pop() {
+                    verbose = previous;
+                }
+                out.push(c);
+            }
+            _ => {
+                class_first = false;
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
+fn regex_matches(p: &str, a: &str, ignore_case: bool) -> bool {
+    compile_regex(p, ignore_case).is_ok_and(|r| r.is_match(a).unwrap_or(false))
+}
+
 pub fn matches(rule: &Rule, w: &WindowInfo) -> bool {
     if !rule.enabled {
         return false;
@@ -190,7 +305,7 @@ pub fn validate(rule: &Rule, set: &RuleSet) -> Vec<String> {
         }
     }
     if let Some(t) = &rule.criteria.title
-        && let Err(e) = regex::Regex::new(t)
+        && let Err(e) = compile_regex(t, false)
     {
         errors.push(format!("el regex de título no es válido: {e}"));
     }
@@ -500,4 +615,22 @@ pub fn heal(
         Ok(if heals.is_empty() { None } else { Some(next) })
     })?;
     Ok(heals)
+}
+
+#[cfg(test)]
+mod regex_budget_tests {
+    use super::*;
+
+    #[test]
+    fn exhausted_backtracking_budget_is_a_no_match() {
+        let pattern = r"^(a+)+\1$";
+        let title = format!("{}!", "a".repeat(100));
+        assert!(matches!(
+            compile_regex(pattern, false).unwrap().is_match(&title),
+            Err(fancy_regex::Error::RuntimeError(
+                fancy_regex::RuntimeError::BacktrackLimitExceeded
+            ))
+        ));
+        assert!(!regex_matches(pattern, &title, false));
+    }
 }

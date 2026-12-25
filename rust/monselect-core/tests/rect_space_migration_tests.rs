@@ -58,6 +58,7 @@ fn refuses_to_migrate_when_a_rule_points_at_a_monitor_that_is_not_connected() {
     let r = migrate(&f.1, monitors()).unwrap();
     assert!(!r.applied);
     assert_eq!(before, std::fs::read(&f.1).unwrap());
+    assert!(!f.0.path().join("rules.yaml.bak").exists());
     assert_eq!(1, load(&f.1).unwrap().version);
 }
 
@@ -68,6 +69,7 @@ fn leaves_an_already_migrated_file_untouched() {
     let r = migrate(&f.1, monitors()).unwrap();
     assert!(!r.applied);
     assert_eq!(before, std::fs::read(&f.1).unwrap());
+    assert!(!f.0.path().join("rules.yaml.bak").exists());
 }
 
 #[test]
@@ -97,30 +99,66 @@ fn migration_file(
 ) -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempdir().unwrap();
     let path = dir.path().join("rules.yaml");
-    let mut r = rule(if rect.is_some() {
-        "WhatsApp"
+    let vertical_path = vertical().id.0;
+    let disconnected_path = disconnected().id.0;
+    let yaml = if let Some(rect) = rect {
+        let rect = format!(
+            "[{}, {}, {}, {}]",
+            rect.left, rect.top, rect.right, rect.bottom
+        );
+        format!(
+            r#"version: {version}
+
+monitors:
+  vertical:
+    path: '{vertical_path}'
+    label: "LG (vertical)"
+  fantasma:
+    path: '{disconnected_path}'
+    label: "El que se llevaron"
+
+rules:
+  - name: WhatsApp
+    match:
+      class: WinUIDesktopWin32WindowClass
+    place:
+      monitor: {alias}
+      state: normal
+      rect: {rect}
+    bleed: 1"#
+        )
     } else {
-        "JDownloader2"
-    });
-    r.place = RulePlacement {
-        monitor_aliases: vec![alias.into()],
-        state: if rect.is_some() {
-            WindowState::Normal
-        } else {
-            WindowState::Maximized
-        },
-        rect,
+        format!(
+            r#"version: {version}
+
+monitors:
+  vertical:
+    path: '{vertical_path}'
+    label: "LG (vertical)"
+
+rules:
+  - name: JDownloader2
+    match:
+      class: SunAwtFrame
+    place:
+      monitor: {alias}
+      state: maximized"#
+        )
     };
-    r.bleed = Some(1);
-    let mut s = set_with(r);
-    s.version = version;
-    s.monitors.push((
-        "fantasma".into(),
-        MonitorAlias {
-            path: disconnected().id.0,
-            label: "El que se llevaron".into(),
-        },
-    ));
-    std::fs::write(&path, render(&s)).unwrap();
+    std::fs::write(&path, yaml).unwrap();
     (dir, path)
+}
+
+#[test]
+fn handwritten_fixture_differs_from_rendered_yaml() {
+    let f = migration_file(2, "vertical", Some(Rect::new(0, 0, 1080, 944)));
+    assert_ne!(
+        std::fs::read(&f.1).unwrap(),
+        render(&load(&f.1).unwrap()).into_bytes()
+    );
+    assert!(
+        std::fs::read_to_string(&f.1)
+            .unwrap()
+            .contains("name: WhatsApp")
+    );
 }

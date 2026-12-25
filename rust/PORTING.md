@@ -20,7 +20,7 @@ cargo fmt --check
 python verify_port.py
 ```
 
-Hay **256 pruebas portadas de 20 archivos C# y 6 pruebas adicionales de compatibilidad**.
+Hay **256 pruebas portadas de 20 archivos C# y 21 pruebas adicionales de compatibilidad y regresión**.
 Las tres teorías mantienen todos sus `InlineData` dentro de bucles: paths ilegibles,
 estados sin rect y combinaciones de marco DWM/bleed. No hay pruebas ignoradas.
 Las comparaciones de estructuras Rust incluyen todos los campos y comparan las colecciones por contenido.
@@ -32,7 +32,7 @@ cada resultado con un plazo de 15 segundos, con cuatro escritores.
 ## Persistencia y compatibilidad
 
 Se usan las dependencias ya descargadas: `windows 0.101.0`, `regex 1.13.2`,
-`yaml-rust2 0.13.2`, `thiserror 2.0.24` y `tempfile 3.27.0` para pruebas.
+`fancy-regex 0.22.0`, `yaml-rust2 0.13.2`, `thiserror 2.0.24` y `tempfile 3.27.0` para pruebas.
 No se agregaron crates. La actualización del pedido autoriza el árbol de nodos YAML del esqueleto;
 no se agregó `serde` ni se usó `serde_yaml`.
 La metadata local de `yaml-rust2` identifica el repositorio
@@ -84,12 +84,24 @@ Se revisó `git log -15 -p -- src/MonSelect.Core`. Las correcciones quedan así:
 - Se respetó el código y los tests ante una discrepancia del README: **title siempre es regex**, sensible a mayúsculas,
   sin quitar barras; cmdline es substring sin distinguir mayúsculas salvo `/regex/`; exe literal normaliza separadores,
   y `/regex/` sobre exe ignora mayúsculas sin normalizar el path observado. Class y AUMID son exactos.
-- `regex` no admite lookahead/lookbehind, backreferences, grupos atómicos o balanceados, condicionales, resta de clases .NET,
-  ni anclas/opciones exclusivas como `\G`, `\Z` y `(?n)`. Un patrón que no compila no matchea.
-  Ningún patrón válido usado en las pruebas C# requiere esas funciones.
-  `$` ante un salto de línea final, las categorías de `\w`, los límites de palabra y algunos case folds Unicode
-  pueden diferir entre ambos motores. No se emula el timeout .NET de 100 ms: se usa el motor sin backtracking de Rust,
-  con su límite de compilación por defecto.
+- El matcher y la validación usan `fancy-regex 0.22`: admiten lookaround y backreferences.
+  Se adapta `$` para aceptar también la posición anterior a un LF final, sin recortar el sujeto,
+  conservando escapes, clases y el modo multiline. El presupuesto de 100 ms de .NET se aproxima con
+  **1.000.000 de pasos de backtracking**; agotarlo devuelve no-match. No es un timeout de reloj equivalente:
+  el costo depende del patrón, el texto y el equipo. La prueba de agotamiento comprueba el error del motor.
+  Continúan fuera de alcance los grupos balanceados, la resta de clases y opciones exclusivas de .NET como `(?n)`.
+  Las categorías Unicode, límites de palabra y otros detalles exclusivos de ambos motores pueden diferir.
+- La lectura PEB reserva exactamente los bytes informados y decodifica sólo unidades UTF-16 completas,
+  como C#. `rules::load` devuelve el conjunto vacío ante un archivo ausente y conserva los otros errores de I/O.
+  Los estilos reemplazan UTF-8 inválido antes de validar JSON, y descartan contenido corrupto sin impedir el arranque.
+  Los nombres GDI se buscan sin distinguir mayúsculas; la deduplicación de alias usa la misma comparación que su consulta.
+- Los ticks de inicio usan `FileTimeToSystemTime` / `SystemTimeToTzSpecificLocalTimeEx` /
+  `SystemTimeToFileTime`, con reglas históricas de DST y conservando la fracción de 100 ns.
+  Las pruebas usan una zona explícita y fechas anteriores y posteriores al cambio de reglas de 2007;
+  no cambian la zona del equipo ni requieren ventanas reales.
+- Los fixtures del healer y la migración conservan el YAML literal de los tests C#; los no-op verifican
+  igualdad de bytes y ausencia de `.bak`. El test de `WindowState` usa variantes reales, match exhaustivo
+  y ordinales: agregar o renombrar variantes impide compilar; cambiar su orden hace fallar el test.
 - Las comparaciones de paths/alias sin distinguir mayúsculas usan el uppercase Unicode de Rust.
   Para entradas ASCII coinciden; los casos de expansión Unicode, por ejemplo `ß`, pueden diferir de `OrdinalIgnoreCase` .NET.
   También pueden variar las tablas Unicode entre runtimes. Los strings Rust son UTF-8 válido y no representan surrogates aislados de .NET.

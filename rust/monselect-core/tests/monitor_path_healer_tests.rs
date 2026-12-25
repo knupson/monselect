@@ -37,6 +37,7 @@ fn leaves_the_file_untouched_when_every_path_already_matches() {
     let before = std::fs::read(&f.1).unwrap();
     assert!(heal(&f.1, monitors()).unwrap().is_empty());
     assert_eq!(before, std::fs::read(&f.1).unwrap());
+    assert!(!f.0.path().join("rules.yaml.bak").exists());
 }
 
 #[test]
@@ -45,6 +46,7 @@ fn leaves_alone_an_alias_whose_panel_is_not_connected() {
     let before = std::fs::read(&f.1).unwrap();
     assert!(heal(&f.1, monitors()).unwrap().is_empty());
     assert_eq!(before, std::fs::read(&f.1).unwrap());
+    assert!(!f.0.path().join("rules.yaml.bak").exists());
 }
 
 #[test]
@@ -61,6 +63,7 @@ fn leaves_alone_an_alias_whose_stable_key_is_ambiguous() {
     ]));
     assert!(heal(&f.1, twins).unwrap().is_empty());
     assert_eq!(before, std::fs::read(&f.1).unwrap());
+    assert!(!f.0.path().join("rules.yaml.bak").exists());
 }
 
 #[test]
@@ -142,35 +145,43 @@ fn fields(heals: Vec<MonitorHeal>, field: MonitorHealField) -> Vec<MonitorHeal> 
 fn file(monitors: Vec<(&str, String, &str)>) -> (tempfile::TempDir, std::path::PathBuf) {
     let d = tempdir().unwrap();
     let p = d.path().join("rules.yaml");
-    let r = Rule::new(
-        "JDownloader2",
-        MatchCriteria {
-            exe: Some("C:/Program Files/JDownloader/JDownloader2.exe".into()),
-            class_name: Some("SunAwtFrame".into()),
-            ..Default::default()
-        },
-        RulePlacement {
-            monitor_aliases: vec!["benq".into()],
-            state: WindowState::Maximized,
-            rect: None,
-        },
+    let monitors_block = monitors
+        .into_iter()
+        .map(|(alias, path, label)| {
+            format!("  {alias}:\n    path: '{path}'\n    label: \"{label}\"\n")
+        })
+        .collect::<String>();
+    let yaml = format!(
+        r#"version: 1
+
+monitors:
+{monitors_block}defaults:
+  if_missing: skip
+  retry_ms: [0, 150, 400, 800]
+
+rules:
+  - name: JDownloader2
+    match:
+      exe: "C:/Program Files/JDownloader/JDownloader2.exe"
+      class: SunAwtFrame
+    place:
+      monitor: benq
+      state: maximized"#
     );
-    let s = RuleSet {
-        version: 1,
-        monitors: monitors
-            .into_iter()
-            .map(|(a, path, label)| {
-                (
-                    a.into(),
-                    MonitorAlias {
-                        path,
-                        label: label.into(),
-                    },
-                )
-            })
-            .collect(),
-        rules: vec![r],
-    };
-    std::fs::write(&p, render(&s)).unwrap();
+    std::fs::write(&p, yaml).unwrap();
     (d, p)
+}
+
+#[test]
+fn handwritten_fixture_differs_from_rendered_yaml() {
+    let f = file(vec![("benq", right().id.0, "BenQ (derecha)")]);
+    assert_ne!(
+        std::fs::read(&f.1).unwrap(),
+        render(&load(&f.1).unwrap()).into_bytes()
+    );
+    assert!(
+        std::fs::read_to_string(&f.1)
+            .unwrap()
+            .contains("name: JDownloader2")
+    );
 }

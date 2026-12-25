@@ -27,9 +27,6 @@ pub enum WindowState {
     Minimized,
     Borderless,
 }
-impl WindowState {
-    pub const NAMES: [&'static str; 4] = ["Normal", "Maximized", "Minimized", "Borderless"];
-}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RectSpace {
     #[default]
@@ -199,7 +196,8 @@ impl StyleStore {
         if !self.path.exists() {
             return Ok(());
         }
-        let text = std::fs::read_to_string(&self.path)?;
+        let bytes = std::fs::read(&self.path)?;
+        let text = String::from_utf8_lossy(&bytes);
         let text = text.trim_start_matches('\u{feff}');
         // JSON numérico es un subconjunto de YAML; el esquema coincide con System.Text.Json.
         let parsed = (|| {

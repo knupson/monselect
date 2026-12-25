@@ -95,3 +95,135 @@ fn rendering_matches_the_windows_format_byte_for_byte() {
     let expected = "  - name: \"¡Aplicación 🎉!\"\r\n    match:\r\n      exe: \"C:\\\\Apps\\\\app.exe\"\r\n    place:\r\n      monitor: benq\r\n      state: normal\r\n      rect: [0, 0, 100, 50]\r\n    bleed: 0\r\n";
     assert_eq!(expected.as_bytes(), render_rule(&r).as_bytes());
 }
+
+#[test]
+fn missing_rules_load_as_an_empty_set() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("rules.yaml");
+    assert_eq!(RuleSet::default(), load(&path).unwrap());
+    assert!(!path.exists());
+    assert!(load(dir.path()).is_err());
+}
+
+#[test]
+fn invalid_utf8_styles_are_discarded_and_clear_existing_records() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("borderless.json");
+    let mut store = StyleStore::new(&path);
+    store.remember(BorderlessRecord {
+        handle: 1,
+        process_id: 2,
+        process_start_ticks: 3,
+        original_style: 4,
+    });
+    std::fs::write(&path, [b'[', 0xff, b']']).unwrap();
+    store.load().unwrap();
+    assert!(store.all().is_empty());
+    // .NET reemplaza bytes inválidos incluso dentro de propiedades desconocidas.
+    let mut bytes = br#"[{"Handle":7,"unknown":""#.to_vec();
+    bytes.push(0xff);
+    bytes.extend_from_slice(br#""}]"#);
+    std::fs::write(&path, bytes).unwrap();
+    store.load().unwrap();
+    assert_eq!(7, store.all()[0].handle);
+}
+
+#[test]
+fn unicode_monitor_aliases_keep_the_first_key_and_last_value() {
+    let set = parse("monitors:\n  \u{e1}rea:\n    path: first\n  \u{c1}REA:\n    path: last\n    label: final\nrules: []\n").unwrap();
+    assert_eq!(1, set.monitors.len());
+    assert_eq!("\u{e1}rea", set.monitors[0].0);
+    assert_eq!("last", set.monitor("\u{c1}rEa").unwrap().path);
+    assert_eq!("final", set.monitor("\u{e1}rea").unwrap().label);
+}
+
+#[test]
+fn dotnet_lookaround_and_backreferences_match_and_validate() {
+    for (pattern, yes, no) in [
+        (r"^(?!PopupMessageWindow).*", "Editor", "PopupMessageWindow"),
+        (r"^(word) \1$", "word word", "word other"),
+        (
+            r"(?<=Editor )document(?=!)",
+            "Editor document!",
+            "Editor document?",
+        ),
+    ] {
+        let mut r = rule("regex");
+        r.criteria.title = Some(pattern.into());
+        assert!(validate(&r, &set_with(r.clone())).is_empty(), "{pattern}");
+        let mut w = rustdesk();
+        w.title = yes.into();
+        assert!(matches(&r, &w), "{pattern}");
+        w.title = no.into();
+        assert!(!matches(&r, &w), "{pattern}");
+    }
+}
+
+#[test]
+fn dotnet_dollar_accepts_a_final_newline_without_changing_the_subject() {
+    for pattern in [r"^Editor$", r"^Editor$(?=\n)", r"(?m)^Editor$"] {
+        let mut r = rule("regex");
+        r.criteria.title = Some(pattern.into());
+        let mut w = rustdesk();
+        w.title = "Editor\n".into();
+        assert!(matches(&r, &w), "{pattern}");
+        w.title = "Editor\r\n".into();
+        assert!(!matches(&r, &w), "{pattern}");
+    }
+    for (pattern, title) in [
+        (r"^Editor\$$", "Editor$\n"),
+        (r"^Editor[$]$", "Editor$\n"),
+        (r"^Editor\z", "Editor\n"),
+    ] {
+        let mut r = rule("regex");
+        r.criteria.title = Some(pattern.into());
+        let mut w = rustdesk();
+        w.title = title.into();
+        assert_eq!(pattern != r"^Editor\z", matches(&r, &w), "{pattern}");
+    }
+}
+
+#[test]
+fn real_claude_slash_wrapped_exe_regex_matches() {
+    let mut r = rule("Claude");
+    r.criteria.exe = Some(
+        r"/^C:\\Program Files\\WindowsApps\\Claude_[\d.]+_x64__pzs8sxrjxfjjc\\app\\claude\.exe$/"
+            .into(),
+    );
+    let mut w = rustdesk();
+    w.exe_path = Some(
+        r"c:\Program Files\WindowsApps\Claude_1.2.3.4_x64__pzs8sxrjxfjjc\app\claude.exe".into(),
+    );
+    assert!(matches(&r, &w));
+    w.exe_path = w.exe_path.map(|s| s.replace("x64", "arm64"));
+    assert!(!matches(&r, &w));
+}
+
+#[test]
+fn catastrophic_backtracking_returns_no_match() {
+    let mut r = rule("regex");
+    r.criteria.title = Some(r"^(a+)+$".into());
+    let mut w = rustdesk();
+    w.title = format!("{}!", "a".repeat(100));
+    assert!(!matches(&r, &w));
+}
+
+#[test]
+fn dollar_rewrite_preserves_verbose_scopes_comments_and_literals() {
+    for (pattern, title) in [
+        ("(?x)# [\n^Editor$", "Editor\n"),
+        ("(?x:# [\n)^Editor$", "Editor\n"),
+        (r"(?x)(?-x:^#Editor$)", "#Editor\n"),
+        (r"^Editor(?# [$)$", "Editor\n"),
+        (r"^#Editor$", "#Editor\n"),
+        (r"^Editor[^$]$", "Editor!\n"),
+    ] {
+        let mut r = rule("regex");
+        r.criteria.title = Some(pattern.into());
+        let mut w = rustdesk();
+        w.title = title.into();
+        assert!(matches(&r, &w), "{pattern}");
+        w.title.push('!');
+        assert!(!matches(&r, &w), "{pattern}");
+    }
+}
