@@ -13,6 +13,7 @@ pub mod desktop_map;
 pub mod diagnose_mode;
 pub mod gui_window;
 pub mod open_window_row;
+mod resident_guard;
 pub mod rule_editor_dialog;
 pub mod rule_row;
 #[cfg(test)]
@@ -83,6 +84,17 @@ fn apply_now() -> i32 {
 }
 
 fn run_resident(open_gui: bool) -> i32 {
+    let _resident_guard = match resident_guard::acquire(open_gui) {
+        Ok(Some(guard)) => guard,
+        Ok(None) => return 0,
+        Err(error) => {
+            gui_window::show_error_box(
+                "MonSelect",
+                &format!("No se pudo verificar la instancia residente: {error}"),
+            );
+            return 1;
+        }
+    };
     let bootstrap = Arc::new(Bootstrap::new());
     if let Err(e) = bootstrap.start() {
         eprintln!("No se pudo iniciar MonSelect: {e}");
@@ -97,6 +109,7 @@ fn run_resident(open_gui: bool) -> i32 {
     }
 
     if !tray_host.wait_until_open_gui_or_exit() {
+        bootstrap.shutdown();
         return 0;
     }
 
@@ -116,6 +129,7 @@ fn run_resident(open_gui: bool) -> i32 {
         options,
         Box::new(move |cc| Ok(Box::new(GuiApp::new(cc, boot_for_app, tray_host)))),
     );
+    bootstrap.shutdown();
 
     if res.is_err() { 1 } else { 0 }
 }

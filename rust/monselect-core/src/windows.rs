@@ -193,10 +193,11 @@ impl StyleStore {
     }
     pub fn load(&mut self) -> Result<()> {
         self.records.clear();
-        if !self.path.exists() {
-            return Ok(());
-        }
-        let bytes = std::fs::read(&self.path)?;
+        let bytes = match std::fs::read(&self.path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
         let text = String::from_utf8_lossy(&bytes);
         let text = text.trim_start_matches('\u{feff}');
         // JSON numérico es un subconjunto de YAML; el esquema coincide con System.Text.Json.

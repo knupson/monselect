@@ -770,6 +770,30 @@ fn dialogs_and_gui_helpers_preserve_validation_and_spanish_messages() {
     );
     assert_eq!(1, parse_errors.len());
 
+    // Cada tipo de diálogo bloquea acciones y otro intento de apertura conserva la edición.
+    use crate::gui_window::ActiveDialog;
+    let mut active = ActiveDialog::None;
+    assert!(active.allows_main_actions());
+    assert!(active.try_open(ActiveDialog::EditRule(editor)));
+    assert!(!active.allows_main_actions());
+    assert!(!active.try_open(ActiveDialog::Capture(cap_state)));
+    let ActiveDialog::EditRule(editor) = active else {
+        panic!("Se perdió el editor activo");
+    };
+    assert_eq!("abc", editor.bleed_fixed_box);
+    assert!(!ActiveDialog::CreateRule(create_dlg).allows_main_actions());
+    let capture = CaptureWindowDialogState {
+        handle: 42,
+        title: String::new(),
+        instruction_text: String::new(),
+        live_status_text: String::new(),
+        confirm_enabled: false,
+        stopped: false,
+        rows: Vec::new(),
+        last_refresh: std::time::Instant::now(),
+    };
+    assert!(!ActiveDialog::Capture(capture).allows_main_actions());
+
     // Mutaciones de lista de reglas en GuiWindow
     let r2 = Rule::new(
         "Segunda",
@@ -912,4 +936,115 @@ fn bootstrap_seeds_heals_migrates_and_preserves_rules_on_invalid_yaml() {
     assert!(boot.last_config_error().is_some());
     assert_eq!(1, boot.current_rule_set().rules.len());
     assert_eq!("App", boot.current_rule_set().rules[0].name);
+}
+
+#[test]
+fn resident_decisions_cover_mutex_csharp_and_gui_modes() {
+    use crate::resident_guard::{ResidentDecision, decision, is_csharp_process};
+    for gui in [false, true] {
+        assert_eq!(ResidentDecision::Start, decision(false, false, gui));
+        assert_eq!(
+            ResidentDecision::Exit(gui.then_some("MonSelect ya está corriendo.")),
+            decision(true, false, gui),
+        );
+        for held in [false, true] {
+            let ResidentDecision::Exit(Some(message)) = decision(held, true, gui) else {
+                panic!("El residente C# debe impedir el arranque");
+            };
+            assert!(message.contains("MonSelect.App.exe"));
+        }
+    }
+    assert!(is_csharp_process("MonSelect.App.exe"));
+    assert!(is_csharp_process("MONSELECT.APP.EXE"));
+    assert!(!is_csharp_process("monselect-app.exe"));
+    assert!(!is_csharp_process("MonSelect.App.exe.backup"));
+}
+
+#[test]
+fn unread_style_store_is_never_saved_after_lock_is_released() {
+    use monselect_core::windows::BorderlessRecord;
+    use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt};
+    let dir = temp_test_dir();
+    let path = dir.path().join("borderless.json");
+    let original = r#"[{"Handle":1,"ProcessId":2,"ProcessStartTicks":3,"OriginalStyle":4}]"#;
+    fs::write(&path, original).unwrap();
+    let locked = OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    let (mut store, error) = crate::bootstrap::load_styles_with_retry(&path);
+    assert!(error.unwrap().contains("No se guardará"));
+    let boot = Bootstrap::with_paths(ConfigPaths::new(dir.path()));
+    let notes = boot.take_notifications();
+    assert_eq!(1, notes.len());
+    assert!(notes[0].contains("borderless.json"));
+    let log_path = boot.log_file().path_for(SystemTime::now());
+    assert!(fs::read_to_string(log_path).unwrap().contains(&notes[0]));
+    drop(locked);
+    store.remember(BorderlessRecord {
+        handle: 10,
+        process_id: 20,
+        process_start_ticks: 30,
+        original_style: 40,
+    });
+    store.save();
+    store.forget(10);
+    store.save();
+    assert_eq!(original, fs::read_to_string(&path).unwrap());
+    let (store, error) = crate::bootstrap::load_styles_with_retry(&path);
+    assert!(error.is_none());
+    assert_eq!(4, store.get(1).unwrap().original_style);
+
+    // El contenido corrupto sigue tolerándose y no bloquea la persistencia.
+    fs::write(&path, "corrupto").unwrap();
+    let (store, error) = crate::bootstrap::load_styles_with_retry(&path);
+    assert!(error.is_none());
+    store.save();
+    assert_eq!("[]", fs::read_to_string(&path).unwrap());
+}
+
+#[test]
+fn watcher_errors_are_logged_and_notified_and_shutdown_is_idempotent() {
+    let dir = temp_test_dir();
+    let paths = ConfigPaths::new(dir.path());
+    let win = Arc::new(FakeWinSys::default());
+    let boot = Arc::new(Bootstrap::with_dependencies(
+        paths.clone(),
+        Arc::new(FakeMonitorSys::new(Vec::new())),
+        win.clone(),
+        Arc::new(Mutex::new(StyleStore::new(paths.borderless()))),
+        win,
+        Arc::new(NoopDelay),
+    ));
+    let (tx, rx) = std::sync::mpsc::channel();
+    boot.subscribe_config_changed(Arc::new(move || {
+        let _ = tx.send(());
+    }));
+    boot.handle_config_event(Err(notify::Error::generic("fallo simulado")));
+    rx.try_recv().unwrap();
+    let notes = boot.take_notifications();
+    assert_eq!(1, notes.len());
+    assert!(notes[0].contains("fallo simulado"));
+    assert!(
+        fs::read_to_string(boot.log_file().path_for(SystemTime::now()))
+            .unwrap()
+            .contains(&notes[0])
+    );
+    assert!(boot.take_notifications().is_empty());
+    boot.shutdown();
+    boot.shutdown();
+    assert!(boot.cancellation().is_cancelled());
+    boot.handle_config_event(Err(notify::Error::generic("después del cierre")));
+    assert!(boot.take_notifications().is_empty());
+
+    // Una raíz que es un archivo falla antes de crear un watcher nativo.
+    let invalid_root = dir.path().join("archivo");
+    fs::write(&invalid_root, "no es un directorio").unwrap();
+    let boot = Arc::new(Bootstrap::with_paths(ConfigPaths::new(invalid_root)));
+    boot.take_notifications();
+    boot.watch_config();
+    let notes = boot.take_notifications();
+    assert_eq!(1, notes.len());
+    assert!(notes[0].contains("No se pudo preparar la vigilancia"));
 }

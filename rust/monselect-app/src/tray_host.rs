@@ -1,5 +1,4 @@
 use crate::{bootstrap::Bootstrap, top_level_windows, tray_icon as app_tray_icon};
-use monselect_core::engine::Cancellation;
 use std::{
     path::Path,
     sync::{
@@ -24,7 +23,7 @@ use windows::{
             WindowsAndMessaging::{
                 DispatchMessageW, EnumThreadWindows, GetClassNameW, GetMessageW, IsIconic, MSG,
                 PostMessageW, PostThreadMessageW, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
-                SetForegroundWindow, ShowWindow, TranslateMessage, WM_CLOSE, WM_NULL, WM_QUIT,
+                SetForegroundWindow, ShowWindow, TranslateMessage, WM_CLOSE, WM_NULL,
             },
         },
     },
@@ -46,6 +45,7 @@ pub enum UiCommand {
         error_balloon: Option<(&'static str, String)>,
     },
     RevertCompleted(usize),
+    Warning(String),
     Exit,
 }
 
@@ -197,26 +197,32 @@ impl TrayHost {
             .build()
             .ok();
 
-        let ctrl_menu = controller.clone();
+        let ctrl_menu = Arc::downgrade(&controller);
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-            handle_menu_event(&ctrl_menu, event.id().0.as_str());
+            if let Some(controller) = ctrl_menu.upgrade() {
+                handle_menu_event(&controller, event.id().0.as_str());
+            }
         })));
 
-        let ctrl_tray = controller.clone();
+        let ctrl_tray = Arc::downgrade(&controller);
         TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
             if let TrayIconEvent::DoubleClick {
                 button: MouseButton::Left,
                 ..
             } = event
+                && let Some(controller) = ctrl_tray.upgrade()
             {
-                ctrl_tray.send(UiCommand::OpenGui);
+                controller.send(UiCommand::OpenGui);
             }
         }));
 
-        let ctrl_cfg = controller.clone();
-        let boot_cfg = bootstrap.clone();
+        let ctrl_cfg = Arc::downgrade(&controller);
         let config_listener_id = bootstrap.subscribe_config_changed(Arc::new(move || {
-            let tooltip = current_tooltip(&boot_cfg);
+            let Some(ctrl_cfg) = ctrl_cfg.upgrade() else {
+                return;
+            };
+            let boot_cfg = ctrl_cfg.bootstrap();
+            let tooltip = current_tooltip(boot_cfg);
             let error_balloon = boot_cfg
                 .last_config_error()
                 .map(|err| format_config_error_balloon(&err));
@@ -224,6 +230,9 @@ impl TrayHost {
                 tooltip,
                 error_balloon,
             });
+            for error in boot_cfg.take_notifications() {
+                ctrl_cfg.send(UiCommand::Warning(error));
+            }
         }));
 
         let host = Self {
@@ -235,6 +244,9 @@ impl TrayHost {
         if let Some(err) = host.bootstrap.last_config_error() {
             let (title, body) = format_config_error_balloon(&err);
             host.show_balloon(title, &body, true);
+        }
+        for error in host.bootstrap.take_notifications() {
+            host.controller.send(UiCommand::Warning(error));
         }
         host
     }
@@ -270,7 +282,11 @@ impl TrayHost {
                     let (title, body) = format_revert_balloon(restored);
                     self.show_balloon(title, &body, false);
                 }
-                UiCommand::Exit => return true,
+                UiCommand::Warning(error) => self.show_balloon("MonSelect", &error, true),
+                UiCommand::Exit => {
+                    self.bootstrap.shutdown();
+                    return true;
+                }
             }
         }
         false
@@ -312,6 +328,7 @@ impl TrayHost {
 
 impl Drop for TrayHost {
     fn drop(&mut self) {
+        self.bootstrap.shutdown();
         self.bootstrap
             .unsubscribe_config_changed(self.config_listener_id);
         if let Some(icon) = self.icon.take() {
@@ -327,7 +344,7 @@ fn handle_menu_event(controller: &Arc<TrayController>, menu_id: &str) {
             let boot = controller.bootstrap().clone();
             controller.bootstrap().post(move || {
                 let handles = top_level_windows::enumerate();
-                boot.engine().apply_all(handles, &Cancellation::default());
+                boot.engine().apply_all(handles, boot.cancellation());
             });
         }
         MENU_OPEN_CONFIG => open_config_file(&controller.bootstrap().paths().rules()),
@@ -342,10 +359,6 @@ fn handle_menu_event(controller: &Arc<TrayController>, menu_id: &str) {
         }
         MENU_EXIT => {
             controller.send(UiCommand::Exit);
-            unsafe {
-                let _ =
-                    PostThreadMessageW(controller.main_thread_id, WM_QUIT, WPARAM(0), LPARAM(0));
-            }
         }
         _ => {}
     }

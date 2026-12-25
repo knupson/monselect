@@ -15,6 +15,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc,
     },
     thread,
     time::Duration,
@@ -48,6 +49,8 @@ pub struct Bootstrap {
     config_watcher: Mutex<Option<RecommendedWatcher>>,
     debounce_generation: Arc<AtomicU64>,
     log_subscribed: AtomicBool,
+    shutting_down: AtomicBool,
+    notifications: Mutex<Vec<String>>,
 }
 
 impl Bootstrap {
@@ -61,21 +64,24 @@ impl Bootstrap {
             Arc::new(Win32WindowSystem),
             WINDOW_CALL_BUDGET,
         ));
-        let mut styles = StyleStore::new(paths.borderless());
-        let _ = styles.load();
+        let (styles, style_error) = load_styles_with_retry(&paths.borderless());
         let styles = Arc::new(Mutex::new(styles));
         let probe: Arc<dyn WindowDescriber> = Arc::new(WindowProbe::new(
             window_system.clone(),
             Some(styles.clone()),
         ));
-        Self::with_dependencies(
+        let bootstrap = Self::with_dependencies(
             paths,
             monitor_system,
             window_system,
             styles,
             probe,
             Arc::new(RealDelay),
-        )
+        );
+        if let Some(error) = style_error {
+            bootstrap.report_error(error);
+        }
+        bootstrap
     }
 
     pub fn with_dependencies(
@@ -125,6 +131,8 @@ impl Bootstrap {
             config_watcher: Mutex::new(None),
             debounce_generation: Arc::new(AtomicU64::new(0)),
             log_subscribed: AtomicBool::new(false),
+            shutting_down: AtomicBool::new(false),
+            notifications: Mutex::new(Vec::new()),
         }
     }
 
@@ -168,6 +176,20 @@ impl Bootstrap {
         self.state.lock().unwrap().last_config_error.clone()
     }
 
+    pub fn cancellation(&self) -> &Cancellation {
+        &self.cancel
+    }
+
+    pub fn take_notifications(&self) -> Vec<String> {
+        std::mem::take(&mut *self.notifications.lock().unwrap())
+    }
+
+    fn report_error(&self, error: String) {
+        self.file.write_note(&error);
+        self.notifications.lock().unwrap().push(error);
+        self.notify_changed();
+    }
+
     pub fn subscribe_config_changed(&self, cb: ConfigChangedCallback) -> u64 {
         let id = self.next_listener_id.fetch_add(1, Ordering::SeqCst);
         self.config_changed.lock().unwrap().push((id, cb));
@@ -206,7 +228,9 @@ impl Bootstrap {
         let engine_appeared = self.engine.clone();
         let cancel_appeared = self.cancel.clone();
         let appeared = Arc::new(move |hwnd: isize| {
-            let _ = engine_appeared.handle(hwnd, &cancel_appeared, false);
+            if !cancel_appeared.is_cancelled() {
+                let _ = engine_appeared.handle(hwnd, &cancel_appeared, false);
+            }
         });
 
         let engine_destroyed = self.engine.clone();
@@ -221,7 +245,12 @@ impl Bootstrap {
 
     pub fn post(&self, work: impl FnOnce() + Send + 'static) {
         if let Some(watcher) = self.watcher.lock().unwrap().as_ref() {
-            let _ = watcher.post(work);
+            let cancel = self.cancel.clone();
+            let _ = watcher.post(move || {
+                if !cancel.is_cancelled() {
+                    work();
+                }
+            });
         }
     }
 
@@ -254,6 +283,10 @@ impl Bootstrap {
             }
         }
 
+        self.notify_changed();
+    }
+
+    fn notify_changed(&self) {
         let listeners: Vec<ConfigChangedCallback> = self
             .config_changed
             .lock()
@@ -301,45 +334,59 @@ impl Bootstrap {
         }
     }
 
-    fn watch_config(self: &Arc<Self>) {
-        let _ = fs::create_dir_all(self.paths.root());
-        let weak = Arc::downgrade(self);
-        let Ok(mut watcher) =
-            notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-                let Ok(event) = res else {
-                    return;
-                };
-                let is_relevant_kind = matches!(
-                    event.kind,
-                    EventKind::Create(_)
-                        | EventKind::Modify(_)
-                        | EventKind::Remove(_)
-                        | EventKind::Any
-                );
-                if !is_relevant_kind {
-                    return;
-                }
-                let touches_rules = event.paths.iter().any(|p| {
-                    p.file_name()
-                        .and_then(|s| s.to_str())
-                        .is_some_and(|name| name.eq_ignore_ascii_case("rules.yaml"))
-                });
-                if !touches_rules {
-                    return;
-                }
-                if let Some(this) = weak.upgrade() {
-                    this.debounced_reload();
-                }
-            })
-        else {
+    pub(crate) fn watch_config(self: &Arc<Self>) {
+        if let Err(error) = fs::create_dir_all(self.paths.root()) {
+            self.report_error(format!(
+                "No se pudo preparar la vigilancia de rules.yaml: {error}"
+            ));
             return;
+        }
+        let weak = Arc::downgrade(self);
+        let result = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            if let Some(this) = weak.upgrade() {
+                this.handle_config_event(res);
+            }
+        });
+        let mut watcher = match result {
+            Ok(watcher) => watcher,
+            Err(error) => {
+                self.report_error(format!(
+                    "No se pudo crear la vigilancia de rules.yaml: {error}"
+                ));
+                return;
+            }
         };
 
-        if watcher
-            .watch(self.paths.root(), RecursiveMode::NonRecursive)
-            .is_ok()
-        {
-            *self.config_watcher.lock().unwrap() = Some(watcher);
+        match watcher.watch(self.paths.root(), RecursiveMode::NonRecursive) {
+            Ok(()) => *self.config_watcher.lock().unwrap() = Some(watcher),
+            Err(error) => self.report_error(format!(
+                "No se pudo registrar la vigilancia de rules.yaml: {error}"
+            )),
+        }
+    }
+
+    pub(crate) fn handle_config_event(self: &Arc<Self>, result: notify::Result<notify::Event>) {
+        if self.cancel.is_cancelled() {
+            return;
+        }
+        let event = match result {
+            Ok(event) => event,
+            Err(error) => {
+                self.report_error(format!("Falló la vigilancia de rules.yaml: {error}"));
+                return;
+            }
+        };
+        let is_relevant_kind = matches!(
+            event.kind,
+            EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_) | EventKind::Any
+        );
+        let touches_rules = event.paths.iter().any(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case("rules.yaml"))
+        });
+        if is_relevant_kind && touches_rules {
+            self.debounced_reload();
         }
     }
 
@@ -362,12 +409,28 @@ impl Bootstrap {
     }
 
     pub fn shutdown(&self) {
+        if self.shutting_down.swap(true, Ordering::SeqCst) {
+            return;
+        }
         self.cancel.cancel();
         self.debounce_generation.fetch_add(1, Ordering::SeqCst);
+        // La barrera espera los trabajos de colocación ya encolados, sin retener el mutex.
+        let completed = self.watcher.lock().unwrap().as_ref().map(|watcher| {
+            let (done, completed) = mpsc::channel();
+            let _ = watcher.post(move || {
+                let _ = done.send(());
+            });
+            completed
+        });
+        if completed.is_some_and(|done| done.recv_timeout(Duration::from_secs(2)).is_err()) {
+            self.file
+                .write_note("Cierre: terminó la espera acotada de las colocaciones.");
+        }
         *self.config_watcher.lock().unwrap() = None;
         if let Some(mut watcher) = self.watcher.lock().unwrap().take() {
             watcher.stop();
         }
+        self.file.flush();
     }
 }
 
@@ -391,5 +454,22 @@ fn load_rules_with_retry(path: &Path) -> Result<RuleSet, String> {
             thread::sleep(Duration::from_millis(50));
             rules::load(path).map_err(|e| e.to_string())
         }
+    }
+}
+
+pub(crate) fn load_styles_with_retry(path: &Path) -> (StyleStore, Option<String>) {
+    let mut styles = StyleStore::new(path);
+    if styles.load().is_ok() {
+        return (styles, None);
+    }
+    thread::sleep(Duration::from_millis(50));
+    match styles.load() {
+        Ok(()) => (styles, None),
+        Err(error) => (
+            StyleStore::read_only(path),
+            Some(format!(
+                "No se pudo leer borderless.json: {error}. No se guardará el historial de bordes durante esta sesión."
+            )),
+        ),
     }
 }

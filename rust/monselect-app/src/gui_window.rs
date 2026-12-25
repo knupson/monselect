@@ -16,7 +16,6 @@ use eframe::egui::{
     ViewportCommand,
 };
 use monselect_core::{
-    engine::Cancellation,
     rules::{self, Rule, RuleSet},
     windows::WindowInfo,
 };
@@ -42,11 +41,25 @@ pub enum ActiveTab {
     Rules,
 }
 
-enum ActiveDialog {
+pub(crate) enum ActiveDialog {
     None,
     Capture(CaptureWindowDialogState),
     CreateRule(CreateRuleDialogState),
     EditRule(RuleEditorDialogState),
+}
+
+impl ActiveDialog {
+    pub(crate) fn allows_main_actions(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    pub(crate) fn try_open(&mut self, dialog: Self) -> bool {
+        if !self.allows_main_actions() {
+            return false;
+        }
+        *self = dialog;
+        true
+    }
 }
 
 enum RowAction {
@@ -153,11 +166,14 @@ impl GuiApp {
     }
 
     fn start_create_rule_flow(&mut self) {
+        if !self.active_dialog.allows_main_actions() {
+            return;
+        }
         let Some(selected) = self.selected_open_window().cloned() else {
             return;
         };
         let state = CaptureWindowDialogState::new(&self.bootstrap, selected.handle, selected.title);
-        self.active_dialog = ActiveDialog::Capture(state);
+        self.active_dialog.try_open(ActiveDialog::Capture(state));
     }
 
     fn on_capture_confirmed(&mut self, row: OpenWindowRow) {
@@ -256,6 +272,9 @@ impl GuiApp {
     }
 
     fn handle_row_action(&mut self, action: RowAction) {
+        if !self.active_dialog.allows_main_actions() {
+            return;
+        }
         match action {
             RowAction::ToggleEnabled(name) => {
                 self.update_rules(|current| toggle_rule_enabled(current, &name));
@@ -268,16 +287,16 @@ impl GuiApp {
             }
             RowAction::Edit(rule) => {
                 let state = RuleEditorDialogState::new(&self.bootstrap, &rule);
-                self.active_dialog = ActiveDialog::EditRule(state);
+                self.active_dialog.try_open(ActiveDialog::EditRule(state));
             }
             RowAction::Apply(rule) => {
                 let boot = self.bootstrap.clone();
                 let tx = self.apply_done_tx.clone();
                 self.bootstrap.post(move || {
                     let handles = top_level_windows::enumerate();
-                    let applied =
-                        boot.engine()
-                            .apply_rule(&rule, handles, &Cancellation::default());
+                    let applied = boot
+                        .engine()
+                        .apply_rule(&rule, handles, boot.cancellation());
                     let _ = tx.send((rule.name, applied));
                 });
             }
@@ -913,8 +932,7 @@ impl Drop for GuiApp {
 }
 
 impl eframe::App for GuiApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.tray_host.controller().gui_hwnd() == 0
             && let Some(hwnd) = find_own_main_hwnd()
         {
@@ -952,15 +970,22 @@ impl eframe::App for GuiApp {
             && !self.tray_host.controller().is_quitting()
         {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.active_dialog = ActiveDialog::None;
+            if !self.active_dialog.allows_main_actions() {
+                return;
+            }
             self.tray_host.controller().hide_gui_window();
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-            return;
         }
+    }
 
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(tokens::INK))
             .show(ui, |ui| {
+                if !self.active_dialog.allows_main_actions() {
+                    ui.disable();
+                }
                 self.render_error_banner(ui);
                 self.render_tab_bar(ui);
                 match self.active_tab {

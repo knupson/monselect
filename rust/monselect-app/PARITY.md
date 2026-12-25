@@ -67,6 +67,11 @@ Este documento mapea cada archivo de `src/MonSelect.App/`, cada funcionalidad vi
 10. `dialogs_and_gui_helpers_preserve_validation_and_spanish_messages`
 11. `tray_tooltip_balloon_and_icon_pixels_match_spec`
 12. `bootstrap_seeds_heals_migrates_and_preserves_rules_on_invalid_yaml`
+13. `resident_decisions_cover_mutex_csharp_and_gui_modes`
+14. `unread_style_store_is_never_saved_after_lock_is_released`
+15. `watcher_errors_are_logged_and_notified_and_shutdown_is_idempotent`
+
+Las pruebas de diálogos también verifican que captura, creación y edición bloquean las acciones principales y que intentar abrir otro diálogo conserva la edición pendiente.
 
 ---
 
@@ -88,3 +93,15 @@ Este documento mapea cada archivo de `src/MonSelect.App/`, cada funcionalidad vi
    - `tail_truncate`, `format_tooltip` y `format_config_error_balloon` operan sobre valores escalares Unicode (`chars()`) en lugar de unidades UTF-16 (`string.Length`), evitando cortar codepoints fuera del BMP.
 6. **Rasterizado del icono de bandeja (`TrayIcon`):**
    - En C# se dibuja con `System.Drawing.Graphics` (`SmoothingMode.AntiAlias`); en Rust (`src/tray_icon.rs::rgba_16x16`) se genera directamente el buffer RGBA 16×16 píxel a píxel con las mismas coordenadas y colores exactos de `Tokens`.
+
+## 5. Correcciones de la revisión del residente (2026-12-25)
+
+1. **Historial de bordes:** la carga de `borderless.json` reintenta una vez tras 50 ms, como la lectura de reglas. Si persiste el error de E/S, el almacén queda de sólo lectura durante toda la sesión, incluso si el archivo vuelve a estar disponible. Se escribe una nota en el apply log y se encola un globo de bandeja. El JSON corrupto conserva la tolerancia del core. `StyleStore::load` distingue la ausencia del archivo de otros errores de lectura sin usar `Path::exists`, que oculta errores de E/S.
+2. **Instancia residente:** bandeja y `--gui` mantienen el mutex `Local\MonSelect.Resident`. Si ya existe, salen; `--gui` muestra «MonSelect ya está corriendo.». También enumeran procesos mediante ToolHelp y rechazan `MonSelect.App.exe`, sin distinguir mayúsculas, con un MessageBox explicativo en ambos modos. Un error al verificar la instancia impide el arranque y se muestra. `--diagnose` y `--apply-now` no toman el mutex ni consultan procesos. El control de C# es una comprobación al iniciar: no impide que posteriormente se lance una versión C# sin esta protección.
+3. **Cierre:** «Salir» ejecuta `Bootstrap::shutdown` explícitamente. Cancela las colocaciones automáticas y manuales con el mismo token, descarta trabajos pendientes y espera una barrera del worker hasta dos segundos; después detiene el watcher de reglas y los hooks. `WindowWatcher::stop` conserva sus esperas acotadas de dos segundos por hilo. El log se escribe sin búfer, cerrando el archivo por entrada; el cierre sincroniza con el último escritor antes de retirar el icono. Los callbacks globales y la suscripción de bandeja usan referencias débiles. `Drop` conserva el cierre como respaldo idempotente.
+4. **Ventana minimizada u oculta:** `App::logic` drena comandos, actualiza tooltip y muestra globos sin depender de `App::ui`; las notificaciones solicitan una nueva llamada mediante `request_repaint`.
+5. **Watcher:** errores al preparar el directorio, crear o registrar el watcher y errores del callback producen notas en el apply log y globos de bandeja. Los avisos anteriores a la creación del icono quedan pendientes hasta su inicialización.
+6. **Diálogos:** mientras hay captura, creación o edición activa se deshabilitan las acciones principales, se rechaza otra apertura y se cancela el cierre de la ventana principal para conservar los cambios pendientes. La transición confirmada de captura a creación sigue habilitada.
+7. **Manifiesto:** `build.rs` exige `manifest_required().expect(...)`; una compilación fallida o no intentada del recurso impide generar la aplicación sin manifiesto.
+
+Validación sin ejecutar la aplicación: pruebas unitarias del workspace, Clippy para todos los targets con warnings como errores y formato. No se verificó la interacción con el escritorio real (mutex entre procesos, globos visibles, minimización o cierre durante una colocación).

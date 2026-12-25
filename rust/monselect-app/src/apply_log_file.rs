@@ -39,6 +39,11 @@ impl ApplyLogFile {
         self.append_line(now, &line);
     }
 
+    pub fn flush(&self) {
+        // Cada append escribe sin búfer y cierra el archivo; esperamos al último escritor.
+        drop(self.gate.lock().unwrap());
+    }
+
     fn append_line(&self, at: SystemTime, line: &str) {
         let _guard = self.gate.lock().unwrap();
         let _ = fs::create_dir_all(&self.log_directory);
