@@ -149,6 +149,6 @@ El ejecutable **no está firmado**, así que Windows SmartScreen lo va a marcar 
 
 MIT — ver [`LICENSE`](LICENSE).
 
-[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) cubre la versión C# (runtime de .NET y YamlDotNet, ambos MIT). Las dependencias de la versión Rust están en `rust/Cargo.lock`; sus avisos todavía no están reunidos en ese archivo.
+Avisos de terceros: [`rust/THIRD-PARTY-NOTICES.md`](rust/THIRD-PARTY-NOTICES.md) para la versión Rust (los 231 crates que entran en `MonSelect.exe`, con sus textos de licencia; se regenera con `python rust/third_party_notices.py` después de cambiar `rust/Cargo.lock`) y [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) para la versión C# (runtime de .NET y YamlDotNet, ambos MIT).
 
 Sin garantía de ningún tipo, como dice la licencia. Es una herramienta que manipula ventanas de otros programas; probala con algo que no te importe antes de confiarle tu escritorio de trabajo.

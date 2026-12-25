@@ -1,5 +1,7 @@
 # Avisos de terceros
 
+Este archivo cubre la versión C#. Los de la versión Rust (`MonSelect.exe`) están en [`rust/THIRD-PARTY-NOTICES.md`](rust/THIRD-PARTY-NOTICES.md).
+
 `MonSelect.App.exe` se distribuye como ejecutable autocontenido, así que incluye componentes de terceros dentro del binario. Sus licencias exigen que estos avisos acompañen a la distribución.
 
 ---
