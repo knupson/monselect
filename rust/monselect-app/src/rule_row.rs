@@ -14,6 +14,16 @@ pub struct RuleRow {
 }
 
 impl RuleRow {
+    pub fn accessible_name(&self, number: usize) -> String {
+        format!(
+            "Regla {number}: {} — {} — {} — {}",
+            self.rule.name,
+            self.destination,
+            self.state_label,
+            self.match_count_label()
+        )
+    }
+
     pub fn match_count_label(&self) -> String {
         if self.match_count == 0 {
             "0 — no matchea ninguna".to_owned()

@@ -1,7 +1,7 @@
 use crate::{open_window_row::OpenWindowRow, tokens};
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, FontFamily, FontId, Pos2, Rect as EguiRect, Sense, Stroke,
-    StrokeKind, Vec2,
+    self, Align2, Color32, FontFamily, FontId, Pos2, Rect as EguiRect, Sense, Stroke, StrokeKind,
+    Vec2,
 };
 use monselect_core::{monitors::MonitorInfo, rules::RuleSet};
 use std::collections::{HashMap, HashSet};
@@ -40,6 +40,7 @@ pub struct MonitorChipLayout {
 pub struct WindowLayout {
     pub handle: isize,
     pub title: String,
+    pub accessible_name: String,
     pub matched_rule: String,
     pub box_rect: MapBox,
     pub selected: bool,
@@ -225,6 +226,7 @@ pub fn compute_layout(
             WindowLayout {
                 handle: w.handle,
                 title: w.title.clone(),
+                accessible_name: w.map_accessible_name(),
                 matched_rule: w.matched_rule.clone(),
                 box_rect: geometry[&w.handle],
                 selected: Some(w.handle) == selected_handle,
@@ -277,7 +279,7 @@ pub fn render(
     selected_handle: Option<isize>,
     mut on_window_clicked: impl FnMut(isize),
 ) {
-    let (canvas_rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let (canvas_rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter_at(canvas_rect);
 
     painter.rect(
@@ -320,8 +322,30 @@ pub fn render(
         );
     }
 
+    let badges: Vec<_> = layout
+        .monitor_chips
+        .iter()
+        .map(|chip| chip.box_rect.to_egui_rect(origin))
+        .collect();
     for win in &layout.windows {
         let r = win.box_rect.to_egui_rect(origin);
+        let response = ui.interact(
+            r.intersect(canvas_rect),
+            ui.scope_id().with(("map_window", win.handle)),
+            Sense::click(),
+        );
+        crate::gui_window::accessible_selection(
+            &response,
+            egui::Role::ListBoxOption,
+            win.selected,
+            &win.accessible_name,
+        );
+        if response.clicked() {
+            on_window_clicked(win.handle);
+        }
+        response
+            .on_hover_text(&win.title)
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
         let has_rule = !win.matched_rule.is_empty();
         let stroke_color = if has_rule {
             tokens::ACCENT
@@ -357,16 +381,13 @@ pub fn render(
             StrokeKind::Inside,
         );
 
-        if win.show_label {
-            let max_w = (win.box_rect.w - 6.0).max(0.0) as f32;
-            let text_rect = EguiRect::from_min_max(
-                Pos2::new(r.min.x + 3.0, r.min.y + 2.0),
-                Pos2::new(r.min.x + 3.0 + max_w, r.min.y + 18.0),
-            );
+        if win.show_label
+            && let Some(text_rect) = window_title_rect(r, &badges)
+        {
             let clipped = painter.with_clip_rect(text_rect.intersect(canvas_rect));
-            let text = ellipsize_for_width(&win.label_text, f64::from(max_w));
+            let text = ellipsize_for_width(&win.label_text, f64::from(text_rect.width()));
             clipped.text(
-                Pos2::new(r.min.x + 3.0, r.min.y + 2.0),
+                text_rect.min,
                 Align2::LEFT_TOP,
                 text,
                 FontId::new(LABEL_FONT_SIZE as f32, FontFamily::Proportional),
@@ -399,23 +420,21 @@ pub fn render(
             tokens::MUTED,
         );
     }
+}
 
-    if let Some(pointer_pos) = response.hover_pos()
-        && let Some(top_win) = layout
-            .windows
-            .iter()
-            .rev()
-            .find(|w| w.box_rect.to_egui_rect(origin).contains(pointer_pos))
-    {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        let title = top_win.title.clone();
-        let handle = top_win.handle;
-        let clicked = response.clicked();
-        response.on_hover_text(title);
-        if clicked {
-            on_window_clicked(handle);
+/// Reserva el espacio a la izquierda de las chapitas que cruzan el título.
+/// Si no queda ancho, omite el título en vez de pintarlo debajo de una chapita.
+pub fn window_title_rect(window: EguiRect, badges: &[EguiRect]) -> Option<EguiRect> {
+    let mut title = EguiRect::from_min_max(
+        window.min + Vec2::new(3.0, 2.0),
+        Pos2::new(window.right() - 3.0, window.top() + 18.0),
+    );
+    for badge in badges {
+        if title.intersects(*badge) {
+            title.max.x = title.max.x.min(badge.left() - 2.0);
         }
     }
+    (title.width() > 0.0).then_some(title)
 }
 
 fn ellipsize_for_width(text: &str, max_width: f64) -> String {
@@ -486,5 +505,29 @@ fn draw_dashed_line(
         let end = (t + dash).min(len);
         painter.line_segment([from + dir * t, from + dir * end], stroke);
         t += step;
+    }
+}
+
+#[cfg(test)]
+mod title_layout_tests {
+    use super::*;
+
+    #[test]
+    fn titles_avoid_badges_and_preserve_their_original_rect_elsewhere() {
+        let window = EguiRect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 100.0));
+        let original = window_title_rect(window, &[]).unwrap();
+        let badge = EguiRect::from_min_size(Pos2::new(180.0, 4.0), Vec2::new(116.0, 18.0));
+        let title = window_title_rect(window, &[badge]).unwrap();
+        assert!(!title.intersects(badge));
+        assert_eq!(title.min, original.min);
+        assert_eq!(title.right(), badge.left() - 2.0);
+        let below = window.translate(Vec2::new(0.0, 40.0));
+        assert_eq!(
+            window_title_rect(below, &[badge]),
+            window_title_rect(below, &[])
+        );
+        let covering = badge.translate(Vec2::new(-180.0, 0.0));
+        assert!(window_title_rect(window, &[covering]).is_none());
+        assert!(ellipsize_for_width("Título de ventana muy largo", 40.0).ends_with('…'));
     }
 }

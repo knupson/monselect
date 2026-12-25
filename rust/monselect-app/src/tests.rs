@@ -530,6 +530,11 @@ fn open_window_row_builder_filters_sorts_and_maps_fields() {
     assert_eq!("primary", rows[0].monitor_label);
     assert_eq!("Maximized", rows[0].state_label);
     assert_eq!("Discord", rows[0].matched_rule);
+    assert_eq!(
+        "Amigos - Discord —  — primary — Maximized",
+        rows[0].accessible_name()
+    );
+    assert_eq!("Amigos - Discord en primary", rows[0].map_accessible_name());
 
     assert_eq!("WhatsApp", rows[1].title);
     assert_eq!("WhatsApp.Root", rows[1].process);
@@ -574,6 +579,13 @@ fn rule_row_builds_summary_destination_and_live_match_counts() {
     assert_eq!("Borderless", row_zero.state_label);
     assert_eq!(0, row_zero.match_count);
     assert_eq!("0 — no matchea ninguna", row_zero.match_count_label());
+    assert_eq!(
+        format!(
+            "Regla 2: {} — display3 → display4 — Borderless — 0 — no matchea ninguna",
+            row_zero.rule.name
+        ),
+        row_zero.accessible_name(2)
+    );
 
     let matching_win = sample_window(
         10,
@@ -587,6 +599,13 @@ fn rule_row_builds_summary_destination_and_live_match_counts() {
     let row_one = RuleRow::from(rule, Some(&[matching_win]));
     assert_eq!(1, row_one.match_count);
     assert_eq!("1", row_one.match_count_label());
+    assert_eq!(
+        format!(
+            "Regla 1: {} — display3 → display4 — Borderless — 1",
+            row_one.rule.name
+        ),
+        row_one.accessible_name(1)
+    );
 }
 
 #[test]

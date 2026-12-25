@@ -21,6 +21,19 @@ pub struct OpenWindowRow {
     pub visible_bounds: Rect,
 }
 
+impl OpenWindowRow {
+    pub fn accessible_name(&self) -> String {
+        format!(
+            "{} — {} — {} — {}",
+            self.title, self.process, self.monitor_label, self.state_label
+        )
+    }
+
+    pub fn map_accessible_name(&self) -> String {
+        format!("{} en {}", self.title, self.monitor_label)
+    }
+}
+
 pub fn build(bootstrap: &Bootstrap) -> Vec<OpenWindowRow> {
     let set = bootstrap.current_rule_set();
     build_from(

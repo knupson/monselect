@@ -340,46 +340,7 @@ impl GuiApp {
     }
 
     fn render_tab_bar(&mut self, ui: &mut egui::Ui) {
-        let mut switched_tab = None;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for (tab, label) in [
-                (ActiveTab::OpenWindows, "Ventanas abiertas"),
-                (ActiveTab::Rules, "Reglas"),
-            ] {
-                let selected = self.active_tab == tab;
-                let text_color = if selected {
-                    tokens::TEXT
-                } else {
-                    tokens::MUTED
-                };
-                let response = Frame::NONE
-                    .fill(tokens::INK)
-                    .inner_margin(Margin::symmetric(14, 8))
-                    .show(ui, |ui| {
-                        ui.label(RichText::new(label).size(13.0).color(text_color))
-                    })
-                    .response
-                    .interact(Sense::click());
-
-                if selected {
-                    let rect = response.rect;
-                    ui.painter().line_segment(
-                        [
-                            Pos2::new(rect.left(), rect.bottom()),
-                            Pos2::new(rect.right(), rect.bottom()),
-                        ],
-                        Stroke::new(2.0, tokens::ACCENT),
-                    );
-                }
-                if response.hovered() {
-                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                }
-                if response.clicked() && !selected {
-                    switched_tab = Some(tab);
-                }
-            }
-        });
+        let switched_tab = render_tabs(ui, self.active_tab);
 
         if let Some(tab) = switched_tab {
             self.active_tab = tab;
@@ -517,6 +478,12 @@ impl GuiApp {
                             let row_h = 26.0;
                             let (row_rect, response) =
                                 ui.allocate_exact_size(Vec2::new(total_w, row_h), Sense::click());
+                            accessible_selection(
+                                &response,
+                                egui::Role::ListBoxOption,
+                                is_selected,
+                                &row.accessible_name(),
+                            );
 
                             let bg = if is_selected {
                                 tokens::ACCENT_FILL
@@ -700,6 +667,7 @@ impl GuiApp {
                             let row_h = 30.0;
                             let (row_rect, row_response) = ui
                                 .allocate_exact_size(Vec2::new(total_w, row_h), Sense::click());
+                            accessible_selection(&row_response, egui::Role::ListBoxOption, is_selected, &row.accessible_name(idx + 1));
 
                             let bg = if is_selected {
                                 tokens::ACCENT_FILL
@@ -822,25 +790,25 @@ impl GuiApp {
                                     .layout(Layout::left_to_right(Align::Center)),
                             );
                             act_ui.spacing_mut().item_spacing.x = 2.0;
-                            if regular_button(&mut act_ui, "↑", [6.0, 2.0])
+                            if rule_button(&mut act_ui, "↑", &format!("Subir prioridad de regla {}", row.rule.name))
                                 .on_hover_text("Subir prioridad")
                                 .clicked()
                             {
                                 pending_action = Some(RowAction::MoveUp(row.rule.name.clone()));
                             }
-                            if regular_button(&mut act_ui, "↓", [6.0, 2.0])
+                            if rule_button(&mut act_ui, "↓", &format!("Bajar prioridad de regla {}", row.rule.name))
                                 .on_hover_text("Bajar prioridad")
                                 .clicked()
                             {
                                 pending_action = Some(RowAction::MoveDown(row.rule.name.clone()));
                             }
-                            if regular_button(&mut act_ui, "Editar", [6.0, 2.0])
+                            if rule_button(&mut act_ui, "Editar", &format!("Editar regla {}", row.rule.name))
                                 .on_hover_text("Editar todos los campos de esta regla")
                                 .clicked()
                             {
                                 pending_action = Some(RowAction::Edit(row.rule.clone()));
                             }
-                            if regular_button(&mut act_ui, "Probar", [6.0, 2.0])
+                            if rule_button(&mut act_ui, "Probar", &format!("Probar regla {}", row.rule.name))
                                 .on_hover_text(
                                     "Aplicar esta regla a las ventanas abiertas que matcheen",
                                 )
@@ -848,7 +816,7 @@ impl GuiApp {
                             {
                                 pending_action = Some(RowAction::Apply(row.rule.clone()));
                             }
-                            if regular_button(&mut act_ui, "Eliminar", [6.0, 2.0]).clicked() {
+                            if rule_button(&mut act_ui, "Eliminar", &format!("Eliminar regla {}", row.rule.name)).clicked() {
                                 pending_action = Some(RowAction::Delete(row.rule.name.clone()));
                             }
 
@@ -997,6 +965,71 @@ impl eframe::App for GuiApp {
 
         self.process_dialogs(&ctx);
     }
+}
+
+fn render_tabs(ui: &mut egui::Ui, active_tab: ActiveTab) -> Option<ActiveTab> {
+    let mut switched_tab = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for (tab, label) in [
+            (ActiveTab::OpenWindows, "Ventanas abiertas"),
+            (ActiveTab::Rules, "Reglas"),
+        ] {
+            let selected = active_tab == tab;
+            let text_color = if selected {
+                tokens::TEXT
+            } else {
+                tokens::MUTED
+            };
+            let response = Frame::NONE
+                .fill(tokens::INK)
+                .inner_margin(Margin::symmetric(14, 8))
+                .show(ui, |ui| {
+                    ui.label(RichText::new(label).size(13.0).color(text_color))
+                })
+                .response
+                .interact(Sense::click());
+
+            accessible_selection(&response, egui::Role::Tab, selected, label);
+            if selected {
+                let rect = response.rect;
+                ui.painter().line_segment(
+                    [
+                        Pos2::new(rect.left(), rect.bottom()),
+                        Pos2::new(rect.right(), rect.bottom()),
+                    ],
+                    Stroke::new(2.0, tokens::ACCENT),
+                );
+            }
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if response.clicked() && !selected {
+                switched_tab = Some(tab);
+            }
+        }
+    });
+
+    switched_tab
+}
+
+pub(crate) fn accessible_selection(
+    response: &egui::Response,
+    role: egui::Role,
+    selected: bool,
+    name: &str,
+) {
+    response.widget_info(|| egui::WidgetInfo::selected(role, response.enabled(), selected, name));
+    response
+        .ctx
+        .accesskit_node_builder(response.id, |node| node.set_selected(selected));
+}
+
+fn rule_button(ui: &mut egui::Ui, label: &str, name: &str) -> egui::Response {
+    let response = regular_button(ui, label, [6.0, 2.0]);
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), name));
+    response
 }
 
 fn draw_table_header(ui: &mut egui::Ui, headers: &[&str], col_widths: &[f32]) {
@@ -1260,4 +1293,112 @@ pub fn show_error_box(title: &str, text: &str) {
 
 pub fn ask_yes_no_box(title: &str, text: &str) -> bool {
     message_box(title, text, MB_YESNO | MB_ICONQUESTION) == IDYES
+}
+
+#[cfg(test)]
+mod accessibility_tests {
+    use super::*;
+    use egui::accesskit::{Action, ActionRequest};
+
+    fn click(target: egui::accesskit::NodeId) -> egui::RawInput {
+        egui::RawInput {
+            events: vec![egui::Event::AccessKitActionRequest(ActionRequest {
+                action: Action::Click,
+                target_tree: egui::accesskit::TreeId::ROOT,
+                target_node: target,
+                data: None,
+            })],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn tabs_expose_names_selection_and_accept_accessibility_clicks() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut active = ActiveTab::OpenWindows;
+        let mut frame = |input| {
+            let mut output = ctx.run_ui(input, |root| {
+                egui::CentralPanel::default().show(root, |ui| {
+                    if let Some(tab) = render_tabs(ui, active) {
+                        active = tab;
+                    }
+                });
+            });
+            output.textures_delta.clear();
+            output
+        };
+        let output = frame(egui::RawInput::default());
+        let update = output.platform_output.accesskit_update.unwrap();
+        let tabs: Vec<_> = update
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == egui::Role::Tab)
+            .collect();
+        assert_eq!(tabs.len(), 2);
+        let (_, windows) = tabs
+            .iter()
+            .find(|(_, node)| node.label() == Some("Ventanas abiertas"))
+            .unwrap();
+        assert_eq!(windows.is_selected(), Some(true));
+        let (rules_id, rules) = tabs
+            .iter()
+            .find(|(_, node)| node.label() == Some("Reglas"))
+            .unwrap();
+        assert_eq!(rules.is_selected(), Some(false));
+        assert!(rules.supports_action(Action::Click));
+        let _ = frame(click(*rules_id));
+        let output = frame(egui::RawInput::default());
+        let update = output.platform_output.accesskit_update.unwrap();
+        let rules = update
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == egui::Role::Tab && node.label() == Some("Reglas"))
+            .unwrap();
+        assert_eq!(rules.1.is_selected(), Some(true));
+        assert_eq!(active, ActiveTab::Rules);
+    }
+
+    #[test]
+    fn selectable_rows_accept_accessibility_clicks_and_buttons_name_the_rule() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut clicked = false;
+        let mut frame = |input| {
+            let mut output = ctx.run_ui(input, |root| {
+                egui::CentralPanel::default().show(root, |ui| {
+                    let (_, response) =
+                        ui.allocate_exact_size(Vec2::new(400.0, 26.0), Sense::click());
+                    accessible_selection(
+                        &response,
+                        egui::Role::ListBoxOption,
+                        false,
+                        "Ventana — proceso — primary — Normal",
+                    );
+                    clicked |= response.clicked();
+                    rule_button(ui, "Eliminar", "Eliminar regla Serein");
+                });
+            });
+            output.textures_delta.clear();
+            output
+        };
+        let output = frame(egui::RawInput::default());
+        let update = output.platform_output.accesskit_update.unwrap();
+        let (row_id, row) = update
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == egui::Role::ListBoxOption)
+            .unwrap();
+        assert_eq!(row.label(), Some("Ventana — proceso — primary — Normal"));
+        assert_eq!(row.is_selected(), Some(false));
+        assert!(
+            update
+                .nodes
+                .iter()
+                .any(|(_, node)| node.role() == egui::Role::Button
+                    && node.label() == Some("Eliminar regla Serein"))
+        );
+        let _ = frame(click(*row_id));
+        assert!(clicked);
+    }
 }
