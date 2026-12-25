@@ -2287,7 +2287,9 @@ dependencies = [
  "embed-resource",
  "monselect-core",
  "notify",
+ "tempfile",
  "tray-icon",
+ "windows 0.101.0",
 ]
 
 [[package]]
