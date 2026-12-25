@@ -2,8 +2,8 @@ use crate::gui_window::show_info_box;
 use windows::{
     Win32::{
         Foundation::{
-            CloseHandle, ERROR_ALREADY_EXISTS, ERROR_NO_MORE_FILES, GetLastError, HANDLE, HLOCAL,
-            LocalFree, WAIT_OBJECT_0,
+            CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES,
+            GetLastError, HANDLE, HLOCAL, LocalFree, WAIT_OBJECT_0,
         },
         Security::{
             Authorization::{
@@ -17,8 +17,8 @@ use windows::{
                 TH32CS_SNAPPROCESS,
             },
             Threading::{
-                CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, ReleaseMutex,
-                SetEvent, WaitForSingleObject,
+                CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, OpenMutexW,
+                ReleaseMutex, SYNCHRONIZATION_SYNCHRONIZE, SetEvent, WaitForSingleObject,
             },
         },
     },
@@ -95,42 +95,66 @@ fn csharp_running() -> windows::core::Result<bool> {
     }
 }
 
-pub fn acquire(open_gui: bool) -> windows::core::Result<Option<ResidentGuard>> {
+const RESIDENT_MUTEX: windows::core::PCWSTR = w!("Local\\MonSelect.Resident");
+const OPEN_GUI_EVENT: windows::core::PCWSTR = w!("Local\\MonSelect.OpenGui");
+
+/// La residente corre elevada (tarea con RunLevel Highest) y una instancia
+/// lanzada desde una consola común tiene que poder detectarla y pedirle la
+/// ventana. Cada objeto da a los usuarios interactivos sólo lo que hace falta:
+/// el mutex, SYNCHRONIZE para comprobar que existe; el evento,
+/// EVENT_MODIFY_STATE | SYNCHRONIZE para dispararlo. Etiqueta de integridad
+/// media: un proceso en sandbox (integridad baja) no los alcanza.
+const MUTEX_SDDL: windows::core::PCWSTR =
+    w!("D:(A;;0x00100000;;;IU)(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NW;;;ME)");
+const EVENT_SDDL: windows::core::PCWSTR =
+    w!("D:(A;;0x00100002;;;IU)(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NW;;;ME)");
+
+/// Entre dos aperturas pedidas desde afuera: varios --gui seguidos, o un evento
+/// disparado en bucle, terminan en una sola apertura por intervalo.
+const OPEN_GUI_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Hay otra residente si el mutex existe, aunque no nos deje abrirlo.
+fn resident_exists() -> bool {
     unsafe {
-        let shared = SharedAttributes::new()?;
-        let handle = CreateMutexW(Some(shared.get()), true, w!("Local\\MonSelect.Resident"))?;
-        let already_held = GetLastError() == ERROR_ALREADY_EXISTS;
-        let csharp = match csharp_running() {
-            Ok(running) => running,
-            Err(error) => {
-                if !already_held {
-                    let _ = ReleaseMutex(handle);
-                }
+        match OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, RESIDENT_MUTEX) {
+            Ok(handle) => {
                 let _ = CloseHandle(handle);
-                return Err(error);
+                true
             }
-        };
-        match decision(already_held, csharp, open_gui) {
-            ResidentDecision::Start => Ok(Some(ResidentGuard(handle))),
-            ResidentDecision::Exit(message) => {
-                if !already_held {
-                    let _ = ReleaseMutex(handle);
-                }
-                let _ = CloseHandle(handle);
-                // --gui con la residente viva: que ella abra su ventana.
-                if already_held && !csharp && open_gui && signal_open_gui() {
-                    return Ok(None);
-                }
-                if let Some(message) = message {
-                    show_info_box("MonSelect", message);
-                }
-                Ok(None)
-            }
+            Err(error) => error.code() != ERROR_FILE_NOT_FOUND.to_hresult(),
         }
     }
 }
 
-const OPEN_GUI_EVENT: windows::core::PCWSTR = w!("Local\\MonSelect.OpenGui");
+pub fn acquire(open_gui: bool) -> windows::core::Result<Option<ResidentGuard>> {
+    let already_held = resident_exists();
+    let csharp = csharp_running()?;
+    match decision(already_held, csharp, open_gui) {
+        ResidentDecision::Start => unsafe {
+            let attributes = SharedAttributes::new(MUTEX_SDDL)?;
+            let handle = CreateMutexW(Some(attributes.get()), true, RESIDENT_MUTEX)?;
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                // Otra instancia lo creó entre la comprobación y acá.
+                let _ = CloseHandle(handle);
+                if open_gui {
+                    signal_open_gui();
+                }
+                return Ok(None);
+            }
+            Ok(Some(ResidentGuard(handle)))
+        },
+        ResidentDecision::Exit(message) => {
+            // --gui con la residente viva: que ella abra su ventana.
+            if already_held && !csharp && open_gui && signal_open_gui() {
+                return Ok(None);
+            }
+            if let Some(message) = message {
+                show_info_box("MonSelect", message);
+            }
+            Ok(None)
+        }
+    }
+}
 
 /// Avisa a la instancia residente que abra su ventana. Falso si no hay quién escuche.
 fn signal_open_gui() -> bool {
@@ -149,8 +173,18 @@ fn signal_open_gui() -> bool {
 /// La residente escucha el pedido de otra instancia lanzada con --gui.
 /// El evento vive lo que vive el proceso.
 pub fn listen_open_gui(on_signal: impl Fn() + Send + 'static) -> windows::core::Result<()> {
-    let shared = SharedAttributes::new()?;
-    let event = unsafe { CreateEventW(Some(shared.get()), false, false, OPEN_GUI_EVENT)? };
+    let attributes = SharedAttributes::new(EVENT_SDDL)?;
+    let event = unsafe { CreateEventW(Some(attributes.get()), false, false, OPEN_GUI_EVENT)? };
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        // Lo creó otro proceso antes que nosotros: no es nuestro, no lo usamos.
+        unsafe {
+            let _ = CloseHandle(event);
+        }
+        return Err(windows::core::Error::new(
+            ERROR_ALREADY_EXISTS.to_hresult(),
+            "otro proceso ya creó Local\\MonSelect.OpenGui",
+        ));
+    }
     let raw = event.0 as isize;
     std::thread::Builder::new()
         .name("monselect-open-gui".into())
@@ -158,19 +192,14 @@ pub fn listen_open_gui(on_signal: impl Fn() + Send + 'static) -> windows::core::
             let event = HANDLE(raw as *mut _);
             while unsafe { WaitForSingleObject(event, INFINITE) } == WAIT_OBJECT_0 {
                 on_signal();
+                // Evento auto-reset: lo que llegue durante la pausa queda en
+                // una sola señal pendiente.
+                std::thread::sleep(OPEN_GUI_MIN_INTERVAL);
             }
         })
         .map_err(|e| windows::core::Error::new(windows::core::HRESULT(-1), e.to_string()))?;
     Ok(())
 }
-
-/// La residente corre elevada (tarea con RunLevel Highest). Sin este descriptor,
-/// una instancia lanzada desde una consola común no puede abrir el mutex ni el
-/// evento: el DACL por defecto de un token elevado y la etiqueta de integridad
-/// alta se lo niegan. Acceso total a usuarios interactivos, SYSTEM y
-/// administradores; etiqueta de integridad baja sin escritura hacia arriba.
-const SHARED_SDDL: windows::core::PCWSTR =
-    w!("D:(A;;GA;;;IU)(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NW;;;LW)");
 
 struct SharedAttributes {
     attributes: SECURITY_ATTRIBUTES,
@@ -178,11 +207,11 @@ struct SharedAttributes {
 }
 
 impl SharedAttributes {
-    fn new() -> windows::core::Result<Self> {
+    fn new(sddl: windows::core::PCWSTR) -> windows::core::Result<Self> {
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
         unsafe {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                SHARED_SDDL,
+                sddl,
                 SDDL_REVISION_1,
                 &mut descriptor,
                 None,
