@@ -1100,3 +1100,15 @@ fn watcher_errors_are_logged_and_notified_and_shutdown_is_idempotent() {
     assert_eq!(1, notes.len());
     assert!(notes[0].contains("No se pudo preparar la vigilancia"));
 }
+
+#[test]
+fn message_boxes_disable_every_window_of_the_thread_and_come_to_front() {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MB_ICONQUESTION, MB_SETFOREGROUND, MB_SYSTEMMODAL, MB_TASKMODAL, MB_YESNO,
+    };
+    let style = crate::gui_window::modal_box_style(MB_YESNO | MB_ICONQUESTION);
+    assert_eq!(style.0 & MB_TASKMODAL.0, MB_TASKMODAL.0);
+    assert_eq!(style.0 & MB_SETFOREGROUND.0, MB_SETFOREGROUND.0);
+    assert_eq!(style.0 & MB_SYSTEMMODAL.0, 0);
+    assert_eq!(style.0 & MB_YESNO.0, MB_YESNO.0);
+}

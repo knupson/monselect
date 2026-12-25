@@ -29,7 +29,8 @@ use windows::{
         System::Threading::{GetCurrentProcessId, GetCurrentThreadId},
         UI::WindowsAndMessaging::{
             FindWindowW, GetWindowThreadProcessId, IDYES, MB_ICONERROR, MB_ICONINFORMATION,
-            MB_ICONQUESTION, MB_ICONWARNING, MB_OK, MB_YESNO, MessageBoxW,
+            MB_ICONQUESTION, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TASKMODAL, MB_YESNO,
+            MESSAGEBOX_RESULT, MESSAGEBOX_STYLE, MessageBoxW,
         },
     },
     core::{PCWSTR, w},
@@ -1225,46 +1226,14 @@ fn to_wide(s: &str) -> Vec<u16> {
         .collect()
 }
 
-pub fn show_info_box(title: &str, text: &str) {
-    let t = to_wide(title);
-    let m = to_wide(text);
-    unsafe {
-        let _ = MessageBoxW(
-            Some(HWND::default()),
-            PCWSTR(m.as_ptr()),
-            PCWSTR(t.as_ptr()),
-            MB_OK | MB_ICONINFORMATION,
-        );
-    }
+// Sin dueño y con MB_TASKMODAL, Windows deshabilita todas las ventanas de este
+// hilo mientras el cuadro está abierto. Si no, un clic hecho durante el cuadro
+// queda en cola y egui lo procesa al cerrarlo, con las filas ya corridas.
+pub(crate) fn modal_box_style(base: MESSAGEBOX_STYLE) -> MESSAGEBOX_STYLE {
+    base | MB_TASKMODAL | MB_SETFOREGROUND
 }
 
-pub fn show_warning_box(title: &str, text: &str) {
-    let t = to_wide(title);
-    let m = to_wide(text);
-    unsafe {
-        let _ = MessageBoxW(
-            Some(HWND::default()),
-            PCWSTR(m.as_ptr()),
-            PCWSTR(t.as_ptr()),
-            MB_OK | MB_ICONWARNING,
-        );
-    }
-}
-
-pub fn show_error_box(title: &str, text: &str) {
-    let t = to_wide(title);
-    let m = to_wide(text);
-    unsafe {
-        let _ = MessageBoxW(
-            Some(HWND::default()),
-            PCWSTR(m.as_ptr()),
-            PCWSTR(t.as_ptr()),
-            MB_OK | MB_ICONERROR,
-        );
-    }
-}
-
-pub fn ask_yes_no_box(title: &str, text: &str) -> bool {
+fn message_box(title: &str, text: &str, base: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
     let t = to_wide(title);
     let m = to_wide(text);
     unsafe {
@@ -1272,7 +1241,23 @@ pub fn ask_yes_no_box(title: &str, text: &str) -> bool {
             Some(HWND::default()),
             PCWSTR(m.as_ptr()),
             PCWSTR(t.as_ptr()),
-            MB_YESNO | MB_ICONQUESTION,
-        ) == IDYES
+            modal_box_style(base),
+        )
     }
+}
+
+pub fn show_info_box(title: &str, text: &str) {
+    message_box(title, text, MB_OK | MB_ICONINFORMATION);
+}
+
+pub fn show_warning_box(title: &str, text: &str) {
+    message_box(title, text, MB_OK | MB_ICONWARNING);
+}
+
+pub fn show_error_box(title: &str, text: &str) {
+    message_box(title, text, MB_OK | MB_ICONERROR);
+}
+
+pub fn ask_yes_no_box(title: &str, text: &str) -> bool {
+    message_box(title, text, MB_YESNO | MB_ICONQUESTION) == IDYES
 }
