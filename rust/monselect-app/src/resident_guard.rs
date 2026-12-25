@@ -105,9 +105,9 @@ const OPEN_GUI_EVENT: windows::core::PCWSTR = w!("Local\\MonSelect.OpenGui");
 /// EVENT_MODIFY_STATE | SYNCHRONIZE para dispararlo. Etiqueta de integridad
 /// media: un proceso en sandbox (integridad baja) no los alcanza.
 const MUTEX_SDDL: windows::core::PCWSTR =
-    w!("D:(A;;0x00100000;;;IU)(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NW;;;ME)");
+    w!("D:(A;;0x00100000;;;IU)(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NWNRNX;;;ME)");
 const EVENT_SDDL: windows::core::PCWSTR =
-    w!("D:(A;;0x00100002;;;IU)(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NW;;;ME)");
+    w!("D:(A;;0x00100002;;;IU)(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NWNRNX;;;ME)");
 
 /// Entre dos aperturas pedidas desde afuera: varios --gui seguidos, o un evento
 /// disparado en bucle, terminan en una sola apertura por intervalo.
