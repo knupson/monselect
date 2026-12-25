@@ -8,9 +8,7 @@ use std::{
 };
 use windows::Win32::{
     Foundation::{FILETIME, SYSTEMTIME},
-    System::Time::{
-        FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime,
-    },
+    System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime},
 };
 
 const EPOCH_DIFF_TICKS: u64 = 116_444_736_000_000_000;

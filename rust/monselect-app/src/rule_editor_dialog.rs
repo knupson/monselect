@@ -72,7 +72,12 @@ impl RuleEditorDialogState {
     pub fn new(bootstrap: &Bootstrap, rule: &Rule) -> Self {
         let rule_set = bootstrap.current_rule_set();
         let open_windows = describe_open_windows(bootstrap);
-        Self::new_with(rule, &rule_set, &open_windows, bootstrap.window_system().as_ref())
+        Self::new_with(
+            rule,
+            &rule_set,
+            &open_windows,
+            bootstrap.window_system().as_ref(),
+        )
     }
 
     pub fn new_with(
@@ -229,11 +234,7 @@ impl RuleEditorDialogState {
     pub fn update_preview(&mut self, bootstrap: &Bootstrap) {
         let rule_set = bootstrap.current_rule_set();
         let open_windows = describe_open_windows(bootstrap);
-        self.update_preview_with(
-            &rule_set,
-            &open_windows,
-            bootstrap.window_system().as_ref(),
-        );
+        self.update_preview_with(&rule_set, &open_windows, bootstrap.window_system().as_ref());
     }
 
     pub fn update_preview_with(
@@ -573,7 +574,9 @@ impl RuleEditorDialogState {
                     let is_fixed = self.bleed_choice == BleedChoice::Fixed;
                     ui.add_enabled_ui(is_fixed, |ui| {
                         if ui
-                            .add(TextEdit::singleline(&mut self.bleed_fixed_box).desired_width(60.0))
+                            .add(
+                                TextEdit::singleline(&mut self.bleed_fixed_box).desired_width(60.0),
+                            )
                             .changed()
                         {
                             changed = true;
@@ -718,11 +721,7 @@ fn optional_field(check: bool, text: &str) -> Option<String> {
     }
 }
 
-pub fn parse_int_list(
-    text: &str,
-    field: &str,
-    parse_errors: &mut Vec<String>,
-) -> Option<Vec<i32>> {
+pub fn parse_int_list(text: &str, field: &str, parse_errors: &mut Vec<String>) -> Option<Vec<i32>> {
     if text.trim().is_empty() {
         return None;
     }

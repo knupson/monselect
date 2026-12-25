@@ -64,8 +64,10 @@ impl Bootstrap {
         let mut styles = StyleStore::new(paths.borderless());
         let _ = styles.load();
         let styles = Arc::new(Mutex::new(styles));
-        let probe: Arc<dyn WindowDescriber> =
-            Arc::new(WindowProbe::new(window_system.clone(), Some(styles.clone())));
+        let probe: Arc<dyn WindowDescriber> = Arc::new(WindowProbe::new(
+            window_system.clone(),
+            Some(styles.clone()),
+        ));
         Self::with_dependencies(
             paths,
             monitor_system,
@@ -268,9 +270,7 @@ impl Bootstrap {
         if let Ok(heals) = rules::heal(&self.paths.rules(), self.monitor_system.clone()) {
             for heal in heals {
                 let reason = match heal.field {
-                    MonitorHealField::Path => {
-                        "el path cambió de enumeración (driver de video)"
-                    }
+                    MonitorHealField::Path => "el path cambió de enumeración (driver de video)",
                     MonitorHealField::Label => {
                         "el label quedó viejo (Windows renumeró los DISPLAYn)"
                     }
@@ -304,32 +304,34 @@ impl Bootstrap {
     fn watch_config(self: &Arc<Self>) {
         let _ = fs::create_dir_all(self.paths.root());
         let weak = Arc::downgrade(self);
-        let Ok(mut watcher) = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-            let Ok(event) = res else {
-                return;
-            };
-            let is_relevant_kind = matches!(
-                event.kind,
-                EventKind::Create(_)
-                    | EventKind::Modify(_)
-                    | EventKind::Remove(_)
-                    | EventKind::Any
-            );
-            if !is_relevant_kind {
-                return;
-            }
-            let touches_rules = event.paths.iter().any(|p| {
-                p.file_name()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|name| name.eq_ignore_ascii_case("rules.yaml"))
-            });
-            if !touches_rules {
-                return;
-            }
-            if let Some(this) = weak.upgrade() {
-                this.debounced_reload();
-            }
-        }) else {
+        let Ok(mut watcher) =
+            notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+                let Ok(event) = res else {
+                    return;
+                };
+                let is_relevant_kind = matches!(
+                    event.kind,
+                    EventKind::Create(_)
+                        | EventKind::Modify(_)
+                        | EventKind::Remove(_)
+                        | EventKind::Any
+                );
+                if !is_relevant_kind {
+                    return;
+                }
+                let touches_rules = event.paths.iter().any(|p| {
+                    p.file_name()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|name| name.eq_ignore_ascii_case("rules.yaml"))
+                });
+                if !touches_rules {
+                    return;
+                }
+                if let Some(this) = weak.upgrade() {
+                    this.debounced_reload();
+                }
+            })
+        else {
             return;
         };
 

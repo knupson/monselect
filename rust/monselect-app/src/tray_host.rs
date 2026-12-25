@@ -443,7 +443,12 @@ fn show_win32_tray_balloon(title: &str, text: &str, is_warning: bool) {
             ..Default::default()
         };
 
-        for (dst, src) in nid.szInfoTitle.iter_mut().take(63).zip(title.encode_utf16()) {
+        for (dst, src) in nid
+            .szInfoTitle
+            .iter_mut()
+            .take(63)
+            .zip(title.encode_utf16())
+        {
             *dst = src;
         }
         for (dst, src) in nid.szInfo.iter_mut().take(255).zip(text.encode_utf16()) {

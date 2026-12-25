@@ -410,8 +410,9 @@ pub fn render(
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         let title = top_win.title.clone();
         let handle = top_win.handle;
+        let clicked = response.clicked();
         response.on_hover_text(title);
-        if ui.input(|i| i.pointer.any_released()) {
+        if clicked {
             on_window_clicked(handle);
         }
     }

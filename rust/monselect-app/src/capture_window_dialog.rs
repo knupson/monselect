@@ -26,7 +26,7 @@ pub struct CaptureWindowDialogState {
     pub confirm_enabled: bool,
     pub stopped: bool,
     pub rows: Vec<OpenWindowRow>,
-    last_refresh: Instant,
+    pub(crate) last_refresh: Instant,
 }
 
 impl CaptureWindowDialogState {
@@ -153,7 +153,8 @@ impl CaptureWindowDialogState {
 
                     ui.add_space(16.0);
                     ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                        if accent_button(ui, "Confirmar posición", self.confirm_enabled).clicked() {
+                        if accent_button(ui, "Confirmar posición", self.confirm_enabled).clicked()
+                        {
                             if let Some(row) =
                                 self.rows.iter().find(|r| r.handle == self.handle).cloned()
                             {

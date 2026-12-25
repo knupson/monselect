@@ -495,8 +495,8 @@ impl GuiApp {
                         for (idx, row) in self.open_window_rows.iter().enumerate() {
                             let is_selected = self.selected_handle == Some(row.handle);
                             let row_h = 26.0;
-                            let (row_rect, response) = ui
-                                .allocate_exact_size(Vec2::new(total_w, row_h), Sense::click());
+                            let (row_rect, response) =
+                                ui.allocate_exact_size(Vec2::new(total_w, row_h), Sense::click());
 
                             let bg = if is_selected {
                                 tokens::ACCENT_FILL
@@ -555,7 +555,8 @@ impl GuiApp {
                             }
 
                             if let Some(hover_pos) = response.hover_pos() {
-                                let exe_x_start = row_rect.left() + 8.0 + col_widths[0] + col_widths[1];
+                                let exe_x_start =
+                                    row_rect.left() + 8.0 + col_widths[0] + col_widths[1];
                                 let exe_x_end = exe_x_start + col_widths[2];
                                 let cmd_x_start = exe_x_end + col_widths[3];
                                 let cmd_x_end = cmd_x_start + col_widths[4];
@@ -1073,15 +1074,10 @@ pub fn accent_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Res
     ui.spacing_mut().button_padding = Vec2::new(14.0, 7.0);
     let resp = if enabled {
         ui.add(
-            Button::new(
-                RichText::new(label)
-                    .size(13.0)
-                    .strong()
-                    .color(tokens::INK),
-            )
-            .fill(tokens::ACCENT)
-            .stroke(Stroke::new(1.0, tokens::ACCENT))
-            .corner_radius(CornerRadius::ZERO),
+            Button::new(RichText::new(label).size(13.0).strong().color(tokens::INK))
+                .fill(tokens::ACCENT)
+                .stroke(Stroke::new(1.0, tokens::ACCENT))
+                .corner_radius(CornerRadius::ZERO),
         )
     } else {
         ui.add_enabled(

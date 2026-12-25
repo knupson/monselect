@@ -15,6 +15,8 @@ pub mod gui_window;
 pub mod open_window_row;
 pub mod rule_editor_dialog;
 pub mod rule_row;
+#[cfg(test)]
+mod tests;
 pub mod tokens;
 pub mod top_level_windows;
 pub mod tray_host;
