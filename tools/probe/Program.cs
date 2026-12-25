@@ -5,6 +5,21 @@ using MonSelect.Core.Rules;
 using MonSelect.Core.Win32;
 using MonSelect.Core.Windows;
 
+if (args.Contains("--plan"))
+{
+    try
+    {
+        var path = args.SkipWhile(a => a != "--plan").Skip(1).FirstOrDefault();
+        await Plan.RunAsync(path);
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"No se pudo calcular el plan: {ex.Message}");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+
 if (args.Contains("--check-rules"))
 {
     var path = args.SkipWhile(a => a != "--check-rules").Skip(1).FirstOrDefault();

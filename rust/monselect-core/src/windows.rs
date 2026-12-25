@@ -146,12 +146,21 @@ pub struct BorderlessRecord {
 pub struct StyleStore {
     pub path: PathBuf,
     records: HashMap<isize, BorderlessRecord>,
+    read_only: bool,
 }
 impl StyleStore {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
             records: HashMap::new(),
+            read_only: false,
+        }
+    }
+    /// Store para diagnósticos: carga el historial real, pero nunca lo persiste.
+    pub fn read_only(path: impl Into<PathBuf>) -> Self {
+        Self {
+            read_only: true,
+            ..Self::new(path)
         }
     }
     pub fn remember(&mut self, r: BorderlessRecord) {
@@ -167,6 +176,9 @@ impl StyleStore {
         self.records.values().cloned().collect()
     }
     pub fn save(&self) {
+        if self.read_only {
+            return;
+        }
         let text = format!(
             "[{}]",
             self.records

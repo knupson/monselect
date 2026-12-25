@@ -1,0 +1,1 @@
+{"hwnd":"0xabc","exe":"C:\\á\\app.exe","class":"Clase\u000a\"\\\ud83d\ude00","rule":null,"calls":[{"op":"set_square_corners","args":{}},{"op":"set_style","args":{"style":4294967295}},{"op":"apply_frame_change","args":{}},{"op":"set_placement","args":{"show_cmd":1,"left":-1920,"top":-1080,"right":0,"bottom":0}},{"op":"show","args":{"show_cmd":3}}],"skip_reason":""}

@@ -1,7 +1,11 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\MonSelect.Core\MonSelect.Core.csproj" />
+    <!-- Core sin cambios, salvo el store exclusivamente en memoria de este ejecutable. -->
+    <Compile Include="..\..\src\MonSelect.Core\**\*.cs"
+             Exclude="..\..\src\MonSelect.Core\obj\**;..\..\src\MonSelect.Core\bin\**;..\..\src\MonSelect.Core\Windows\StyleStore.cs" />
+    <Compile Remove="tests\**\*.cs" />
+    <PackageReference Include="YamlDotNet" Version="18.1.0" />
   </ItemGroup>
 
   <PropertyGroup>

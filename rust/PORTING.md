@@ -2,7 +2,7 @@
 
 El workspace es `rust/Cargo.toml`; la biblioteca es `monselect-core`. Sólo se modificó `rust/`.
 Se conservaron las fronteras `WindowSystem`, `MonitorSystem`, `WindowDescriber` y `Delay`, junto con sus fakes.
-No se implementaron GUI, bandeja ni CLI.
+No se implementaron GUI ni bandeja. La etapa 2 agrega el CLI de diagnóstico descripto al final.
 
 ## Compilación y verificación
 
@@ -419,3 +419,100 @@ las Rust, a `rust/monselect-core/`. Las teorías conservan todos los casos en la
 | `YamlStoreTests.cs` | `Save_keeps_a_rolling_backup_of_the_previous_contents` | `tests/yaml_store_tests.rs::save_keeps_a_rolling_backup_of_the_previous_contents` |
 
 Las 6 pruebas nuevas están en `tests/compatibility_tests.rs`: escalares, anclas YAML, no-op byte a byte, escritores concurrentes, validación JSON y renderizado byte a byte.
+
+## Etapa 2: harness de paridad sin mutaciones
+
+Desde la raíz del repositorio:
+
+```powershell
+.\rust\parity.ps1 -RulesPath .\mis-reglas.yaml -OutputDirectory "$env:TEMP\monselect-parity"
+```
+
+Ambos parámetros son opcionales. El archivo predeterminado es
+`$env:APPDATA\MonSelect\rules.yaml`; el directorio de salida predeterminado es
+`$env:TEMP\monselect-parity`. El script compila ambos probes en Release, ejecuta
+C# y Rust consecutivamente, guarda `csharp.jsonl` y `rust.jsonl` en UTF-8 sin BOM,
+muestra las líneas distintas y termina con `N ventanas, M iguales, K distintas`.
+Ambos ejecutables y ambos archivos usan LF como terminador de línea.
+N cuenta la unión de HWND de ambas corridas; una ventana ausente cuenta como distinta.
+La comparación es ordinal, sensible a mayúsculas. No se ejecutó contra el escritorio
+durante la implementación: esa comprobación queda a cargo del usuario.
+
+Los ejecutables también aceptan `--plan [rules.yaml]`. Un archivo inexistente o
+inválido produce un error por stderr y código de salida 1; nunca se crea una config.
+Usan `YamlStore.Load`/`rules::load`, conservan el orden de `EnumWindows` con el filtro
+de la app (visible y con título) y llaman al motor real con `force: true`.
+El orden de evaluación se mantiene para `first` y `rotate`; sólo se ordena la salida,
+por HWND numérico sin signo. Los calls conservan el orden de cada intento.
+La cura de paths y la migración v1 se calculan en memoria como en Bootstrap;
+si falta un origen, se difiere la migración completa. Si hay nombres de rect
+duplicados en v1 y todos los orígenes se resuelven, el arranque falla como en la app.
+No se actualizan labels: el motor no los consulta y no se exportan en el plan.
+
+### Frontera de seguridad y auditoría
+
+- `RecordingWindowSystem` delega las ocho lecturas de `IWindowSystem`/`WindowSystem`.
+  Intercepta los cinco métodos mutantes: esquinas DWM, style, frame change, placement y show.
+  Ninguna llama al objeto interno. No simula cambios: los retries siguen leyendo el
+  escritorio real y pueden agotarse si el destino difiere de la ventana actual.
+- Las rutas nativas de lectura de `WindowProbe` (PID, exe, command line, ticks,
+  título, clase), de enumeración y de monitores sólo consultan el sistema.
+  `GetVisibleBounds`/`MeasureContentInset` sólo consultan DWM, rects e hijos.
+  Los setters nativos (`DwmSetWindowAttribute`, `SetWindowLongPtr`, `SetWindowPos`,
+  `SetWindowPlacement`, `ShowWindow`) quedan detrás del recorder y no se invocan.
+  La lectura interna de placement del setter real tampoco hace falta para registrar
+  su intención: se registra showCmd y rect, en la frontera que usa el motor.
+- C# compila las fuentes originales de Core dentro del probe, excluyendo únicamente
+  `StyleStore.cs` y los artefactos de compilación. Su reemplazo exclusivo del probe
+  carga el historial real, mantiene Remember/Forget/TryGet en memoria y hace Save
+  sin operaciones de disco. Core y App originales siguen compilando sin cambios.
+- Rust agrega sólo `StyleStore::read_only` a Core: carga el historial real y bloquea
+  Save antes de serializar o escribir. `StyleStore::new` conserva su comportamiento.
+  No se reemplazó el motor ni el placer de ninguna implementación.
+- No se instancia Bootstrap ni WindowWatcher, no se ejecutan seed/Heal/Migrate/Update
+  persistentes ni se conecta un sink de log a disco. Se lee `borderless.json` de la
+  app para preservar la clasificación de ventanas ya administradas. Los dos delays
+  inyectados no esperan; las listas de retry y sus comparaciones quedan intactas.
+
+### Contrato JSON y límites
+
+Orden fijo de campos: `hwnd`, `exe`, `class`, `rule`, `calls`, `skip_reason`.
+HWND usa hexadecimal minúsculo sin padding. `exe` y `rule` pueden ser null.
+Cada call tiene `op` y `args`; los op son `set_square_corners`, `set_style`,
+`apply_frame_change`, `set_placement`, `show`. Style y show_cmd son enteros;
+los rects usan left/top/right/bottom enteros, sin traducción de paths.
+JSON manual sin espacios: Unicode literal salvo controles y pares sustitutos,
+que usan escapes `\u` minúsculos. No hay timestamps ni mensajes localizados del motor.
+`parity-fixture.jsonl` verifica el mismo resultado en ambas suites.
+
+`skip_reason` es vacío cuando hubo aplicación/intentos; los demás valores son
+`window_unavailable`, `not_application_window`, `no_match`, `first_already_seen`,
+`alias_not_declared`, `monitor_missing`, `engine_error`. No expone mensajes de error
+específicos de cada runtime. Los resultados Applied/Resisted se reflejan en las
+decisiones y cantidad de llamadas, sin inventar un estado de ventana posterior.
+
+No hay snapshot compartido: cambios de ventanas, foco/orden Z, procesos, monitores,
+rules.yaml o borderless.json entre corridas pueden generar diferencias legítimas.
+El modo no prueba que una ventana acepte una colocación ni reproduce su reacción
+a una mutación. Los errores de lectura específicos del runtime se normalizan por
+categoría, sin prometer igualdad de sus textos. La comparación real queda pendiente.
+
+### Verificación sin escritorio
+
+```powershell
+dotnet restore --source "$env:USERPROFILE\.nuget\packages" -p:NuGetAudit=false
+dotnet test --no-restore -- RunConfiguration.TestSessionTimeout=120000
+dotnet build --no-restore
+dotnet restore tools/probe/tests/Probe.Tests.csproj --source "$env:USERPROFILE\.nuget\packages" -p:NuGetAudit=false
+dotnet test tools/probe/tests/Probe.Tests.csproj --no-restore -- RunConfiguration.TestSessionTimeout=120000
+cd rust
+cargo test --offline
+cargo clippy --offline --all-targets -- -D warnings
+cargo fmt --check
+```
+
+Las pruebas nuevas viven fuera de la solución para respetar el alcance autorizado
+de archivos; se ejecutan explícitamente con su csproj. Cubren todas las mutaciones
+del recorder, todas sus lecturas, JSON compartido, retries sin espera, preparación
+de config y una ejecución del motor/placer borderless con ventanas falsas que
+verifica la ausencia de cambios en el sistema interno y de archivos nuevos.
