@@ -1,6 +1,55 @@
 use crate::support::*;
 
 #[test]
+fn revert_discards_a_record_when_the_pid_changed_without_setting_style() {
+    let f = fixture();
+    f.apply(true, 0);
+    f.s.edit(1234, |w| w.process_id = 99);
+    let before = f.s.calls();
+    assert!(!f.p.revert(1234).unwrap());
+    assert_eq!(before, f.s.calls());
+    assert!(f.styles.lock().unwrap().get(1234).is_none());
+}
+
+#[test]
+fn revert_discards_a_record_when_start_ticks_changed_without_setting_style() {
+    let f = fixture();
+    f.apply(true, 0);
+    f.s.edit(1234, |w| w.process_start_ticks = 99);
+    let before = f.s.calls();
+    assert!(!f.p.revert(1234).unwrap());
+    assert_eq!(before, f.s.calls());
+    assert!(f.styles.lock().unwrap().get(1234).is_none());
+}
+
+#[test]
+fn revert_restores_only_removed_bits_and_preserves_current_style() {
+    let f = fixture();
+    f.apply(true, 0);
+    f.s.edit(1234, |w| {
+        w.style |= style::VISIBLE | style::POPUP;
+        w.style &= !style::SYS_MENU;
+    });
+    let current = f.s.window(1234).style;
+    assert!(f.p.revert(1234).unwrap());
+    assert_eq!(
+        (current & !BORDERLESS_STYLE_MASK) | (OVERLAPPED & BORDERLESS_STYLE_MASK),
+        f.s.window(1234).style
+    );
+}
+
+#[test]
+fn revert_all_persists_discarded_process_identities() {
+    let f = fixture();
+    f.apply(true, 0);
+    f.s.edit(1234, |w| w.process_id = 99);
+    assert_eq!(0, f.p.revert_all().unwrap());
+    let mut store = StyleStore::new(&f.styles.lock().unwrap().path);
+    store.load().unwrap();
+    assert!(store.all().is_empty());
+}
+
+#[test]
 fn maximized_sets_placement_without_calling_set_style_directly() {
     let f = fixture();
     f.apply(false, 0);
@@ -70,7 +119,7 @@ fn revert_restores_the_original_style_and_clears_the_record() {
     let f = fixture();
     f.apply(true, 0);
     assert!(f.p.revert(1234).unwrap());
-    assert_eq!(OVERLAPPED, f.s.window(1234).style);
+    assert_eq!(OVERLAPPED | style::MAXIMIZE, f.s.window(1234).style);
     assert!(f.styles.lock().unwrap().get(1234).is_none());
 }
 
@@ -148,8 +197,8 @@ fn revert_all_restores_every_live_borderless_window_and_reports_how_many() {
     assert_eq!(2, f.p.revert_all().unwrap());
     assert!(f.styles.lock().unwrap().get(1234).is_none());
     assert!(f.styles.lock().unwrap().get(5678).is_none());
-    assert_eq!(OVERLAPPED, f.s.window(1234).style);
-    assert_eq!(OVERLAPPED, f.s.window(5678).style);
+    assert_eq!(OVERLAPPED | style::MAXIMIZE, f.s.window(1234).style);
+    assert_eq!(OVERLAPPED | style::MAXIMIZE, f.s.window(5678).style);
 }
 
 #[test]
@@ -285,6 +334,10 @@ fn normal_place(f: &Fixture, bleed: i32) {
 }
 fn two_borderless(f: &Fixture) {
     f.s.add(5678, Rect::new(200, 200, 1000, 800), OVERLAPPED);
+    f.s.edit(5678, |w| {
+        w.process_id = 2;
+        w.process_start_ticks = 2;
+    });
     f.apply(true, 0);
     f.p.apply(5678, 2, 2, &target(ShowCommand::Maximized, true), 0)
         .unwrap();

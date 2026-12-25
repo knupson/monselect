@@ -105,6 +105,16 @@ impl FakeWinSys {
 }
 
 impl WindowSystem for FakeWinSys {
+    fn process_id_of(&self, h: isize) -> u32 {
+        self.windows
+            .lock()
+            .unwrap()
+            .get(&h)
+            .map_or(0, |w| w.process_id)
+    }
+    fn start_ticks_of(&self, _: u32) -> i64 {
+        100
+    }
     fn is_window(&self, handle: isize) -> bool {
         self.windows.lock().unwrap().contains_key(&handle)
     }
@@ -165,6 +175,59 @@ impl WindowSystem for FakeWinSys {
             .copied()
             .unwrap_or(0)
     }
+}
+
+#[test]
+fn notepad_fallback_resolves_an_absolute_system_executable() {
+    let exe = crate::config_opener::system_notepad_path().unwrap();
+    assert!(exe.is_absolute());
+    assert_eq!(Some(std::ffi::OsStr::new("notepad.exe")), exe.file_name());
+    assert!(exe.is_file());
+}
+
+#[test]
+fn notepad_fallback_quotes_paths_and_rejects_relative_paths_and_nul() {
+    let exe = Path::new(r"C:\Windows\System32\notepad.exe");
+    let file = Path::new(r"C:\Users\Usuario de prueba\rules.yaml");
+    let command = crate::config_opener::notepad_command_line(exe, file).unwrap();
+    assert_eq!(Some(&0), command.last());
+    assert_eq!(
+        r#""C:\Windows\System32\notepad.exe" "C:\Users\Usuario de prueba\rules.yaml""#,
+        String::from_utf16(&command[..command.len() - 1]).unwrap()
+    );
+    assert!(crate::config_opener::notepad_command_line(Path::new("notepad.exe"), file).is_err());
+    assert!(crate::config_opener::notepad_command_line(exe, Path::new("rules.yaml")).is_err());
+    assert!(crate::config_opener::notepad_command_line(exe, Path::new("C:\\nul\0.yaml")).is_err());
+}
+
+#[test]
+fn daily_log_refuses_a_symlink_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("original");
+    fs::write(&original, "intacto").unwrap();
+    let log = ApplyLogFile::new(dir.path(), 7);
+    let at = SystemTime::now();
+    let link = log.path_for(at);
+    if let Err(e) = std::os::windows::fs::symlink_file(&original, &link) {
+        eprintln!("Se omite la prueba: no se pudo crear el enlace simbólico: {e}");
+        return;
+    }
+    monselect_core::safe_file::append_line(&link, "nuevo").unwrap_err();
+    log.write_note("nuevo");
+    assert_eq!("intacto", fs::read_to_string(original).unwrap());
+}
+
+#[test]
+fn daily_log_refuses_a_hardlink_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("original");
+    fs::write(&original, "intacto").unwrap();
+    let log = ApplyLogFile::new(dir.path(), 7);
+    let link = log.path_for(SystemTime::now());
+    fs::hard_link(&original, &link).unwrap();
+    assert!(monselect_core::safe_file::append_line(&link, "nuevo").is_err());
+    log.write_note("nuevo");
+    assert_eq!("intacto", fs::read_to_string(original).unwrap());
 }
 
 impl WindowDescriber for FakeWinSys {

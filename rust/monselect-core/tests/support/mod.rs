@@ -53,6 +53,8 @@ pub fn registry() -> MonitorRegistry {
 }
 #[derive(Clone, Debug)]
 pub struct FakeWindow {
+    pub process_id: u32,
+    pub process_start_ticks: i64,
     pub bounds: Rect,
     pub style: u32,
     pub show_cmd: ShowCommand,
@@ -85,6 +87,8 @@ impl FakeWindowSystem {
         self.windows.lock().unwrap().insert(
             h,
             FakeWindow {
+                process_id: 1,
+                process_start_ticks: 1,
                 bounds,
                 style,
                 show_cmd: ShowCommand::Normal,
@@ -119,6 +123,17 @@ impl FakeWindowSystem {
     }
 }
 impl WindowSystem for FakeWindowSystem {
+    fn process_id_of(&self, h: isize) -> u32 {
+        self.window(h).process_id
+    }
+    fn start_ticks_of(&self, pid: u32) -> i64 {
+        self.windows
+            .lock()
+            .unwrap()
+            .values()
+            .find(|w| w.process_id == pid)
+            .map_or(0, |w| w.process_start_ticks)
+    }
     fn is_window(&self, h: isize) -> bool {
         self.windows.lock().unwrap().contains_key(&h)
     }

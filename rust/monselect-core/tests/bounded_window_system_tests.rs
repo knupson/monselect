@@ -103,6 +103,12 @@ impl Controllable {
     }
 }
 impl WindowSystem for Controllable {
+    fn process_id_of(&self, _: isize) -> u32 {
+        1
+    }
+    fn start_ticks_of(&self, _: u32) -> i64 {
+        1
+    }
     fn is_window(&self, _: isize) -> bool {
         true
     }

@@ -13,6 +13,7 @@ mod rule_engine_tests;
 mod rule_matcher_tests;
 mod rule_set_alias_tests;
 mod rule_validation_tests;
+mod safe_file_tests;
 mod style_store_tests;
 mod support;
 mod window_placer_tests;

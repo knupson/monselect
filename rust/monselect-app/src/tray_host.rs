@@ -18,16 +18,16 @@ use windows::{
         UI::{
             Shell::{
                 NIF_INFO, NIIF_INFO, NIIF_WARNING, NIM_MODIFY, NOTIFY_ICON_INFOTIP_FLAGS,
-                NOTIFYICONDATAW, Shell_NotifyIconW, ShellExecuteW,
+                NOTIFYICONDATAW, Shell_NotifyIconW,
             },
             WindowsAndMessaging::{
                 DispatchMessageW, EnumThreadWindows, GetClassNameW, GetMessageW, IsIconic, MSG,
-                PostMessageW, PostThreadMessageW, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
+                PostMessageW, PostThreadMessageW, SW_HIDE, SW_RESTORE, SW_SHOW,
                 SetForegroundWindow, ShowWindow, TranslateMessage, WM_CLOSE, WM_NULL,
             },
         },
     },
-    core::{BOOL, PCWSTR, w},
+    core::BOOL,
 };
 
 pub const MENU_OPEN: &str = "open";
@@ -365,24 +365,8 @@ fn handle_menu_event(controller: &Arc<TrayController>, menu_id: &str) {
 }
 
 pub fn open_config_file(path: &Path) {
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    unsafe {
-        let _ = ShellExecuteW(
-            None,
-            w!("open"),
-            PCWSTR(wide.as_ptr()),
-            None,
-            None,
-            SW_SHOWNORMAL,
-        );
-    }
+    crate::config_opener::open(path);
 }
-
-use std::os::windows::ffi::OsStrExt;
 
 fn current_tooltip(bootstrap: &Bootstrap) -> String {
     let count = bootstrap.current_rule_set().rules.len();

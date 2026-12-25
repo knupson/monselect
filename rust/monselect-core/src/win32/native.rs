@@ -83,6 +83,16 @@ impl Drop for FileMutex {
 }
 pub struct Win32WindowSystem;
 impl WindowSystem for Win32WindowSystem {
+    fn process_id_of(&self, h: isize) -> u32 {
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(hwnd(h), Some(&mut pid));
+        }
+        pid
+    }
+    fn start_ticks_of(&self, pid: u32) -> i64 {
+        start_ticks(pid)
+    }
     fn is_window(&self, h: isize) -> bool {
         unsafe { IsWindow(Some(hwnd(h))).as_bool() }
     }

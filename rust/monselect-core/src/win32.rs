@@ -86,8 +86,9 @@ pub mod ex_style {
     pub const TOOL_WINDOW: u32 = 0x80;
     pub const APP_WINDOW: u32 = 0x40000;
 }
+pub const BORDERLESS_STYLE_MASK: u32 = style::CAPTION | style::THICK_FRAME;
 pub fn strip_borders(s: u32) -> u32 {
-    s & !(style::CAPTION | style::THICK_FRAME)
+    s & !BORDERLESS_STYLE_MASK
 }
 pub fn is_borderless(s: u32) -> bool {
     s & (style::CAPTION | style::THICK_FRAME) == 0

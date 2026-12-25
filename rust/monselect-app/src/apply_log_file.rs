@@ -1,7 +1,6 @@
 use monselect_core::engine::ApplyEntry;
 use std::{
-    fs::{self, OpenOptions},
-    io::Write,
+    fs,
     path::{Path, PathBuf},
     sync::Mutex,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -46,10 +45,9 @@ impl ApplyLogFile {
 
     fn append_line(&self, at: SystemTime, line: &str) {
         let _guard = self.gate.lock().unwrap();
-        let _ = fs::create_dir_all(&self.log_directory);
         let path = self.path_for(at);
-        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
-            let _ = write!(file, "{line}\r\n");
+        if let Err(e) = monselect_core::safe_file::append_line(&path, line) {
+            eprintln!("No se pudo escribir el log: {e}");
         }
     }
 
@@ -88,8 +86,9 @@ impl ApplyLogFile {
             if let Ok(meta) = entry.metadata()
                 && let Ok(modified) = meta.modified()
                 && modified < cutoff
+                && let Err(e) = monselect_core::safe_file::remove_file(&path)
             {
-                let _ = fs::remove_file(path);
+                eprintln!("No se pudo eliminar el log vencido: {e}");
             }
         }
     }

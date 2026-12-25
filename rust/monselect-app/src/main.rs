@@ -5,6 +5,7 @@ pub mod autostart;
 pub mod bootstrap;
 pub mod capture_window_dialog;
 pub mod cli;
+mod config_opener;
 pub mod config_paths;
 pub mod console_attach;
 pub mod converters;

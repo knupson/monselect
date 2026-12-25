@@ -29,6 +29,12 @@ impl RecordingWindowSystem {
     }
 }
 impl WindowSystem for RecordingWindowSystem {
+    fn process_id_of(&self, h: isize) -> u32 {
+        self.inner.process_id_of(h)
+    }
+    fn start_ticks_of(&self, pid: u32) -> i64 {
+        self.inner.start_ticks_of(pid)
+    }
     fn is_window(&self, h: isize) -> bool {
         self.inner.is_window(h)
     }

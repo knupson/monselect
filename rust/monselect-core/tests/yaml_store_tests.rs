@@ -299,7 +299,7 @@ fn a_failed_write_leaves_the_original_file_untouched() {
     let mut s = parse(FULL).unwrap();
     save(&f.1, &s).unwrap();
     let before = std::fs::read_to_string(&f.1).unwrap();
-    std::fs::create_dir(f.0.path().join("rules.yaml.tmp")).unwrap();
+    std::fs::create_dir(f.0.path().join("rules.yaml.bak")).unwrap();
     s.rules.truncate(1);
     assert!(save(&f.1, &s).is_err());
     assert_eq!(before, std::fs::read_to_string(&f.1).unwrap());

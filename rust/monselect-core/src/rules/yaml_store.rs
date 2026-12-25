@@ -304,10 +304,14 @@ pub fn load(path: &Path) -> Result<RuleSet, FormatError> {
     }
 }
 pub fn save(path: &Path, set: &RuleSet) -> Result<(), FormatError> {
+    use crate::safe_file::{atomic_write, backup_path, read_for_backup, refuse_reparse};
+    refuse_reparse(path)?;
+    let backup = backup_path(path);
+    refuse_reparse(&backup)?;
     if path.exists() {
-        let _ = std::fs::copy(path, format!("{}.bak", path.display()));
+        atomic_write(&backup, &read_for_backup(path)?)?;
     }
-    crate::windows::atomic_write(path, &render(set))?;
+    atomic_write(path, render(set).as_bytes())?;
     Ok(())
 }
 pub fn update(

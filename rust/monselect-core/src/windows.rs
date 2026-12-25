@@ -5,7 +5,7 @@ use crate::{
 };
 use std::{
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -65,6 +65,8 @@ impl Default for WindowInfo {
     }
 }
 pub trait WindowSystem: Send + Sync {
+    fn process_id_of(&self, handle: isize) -> u32;
+    fn start_ticks_of(&self, pid: u32) -> i64;
     fn is_window(&self, handle: isize) -> bool;
     fn is_visible(&self, handle: isize) -> bool;
     fn get_bounds(&self, handle: isize) -> Rect;
@@ -187,7 +189,7 @@ impl StyleStore {
                 .collect::<Vec<_>>()
                 .join(",")
         );
-        if let Err(e) = atomic_write(&self.path, &text) {
+        if let Err(e) = crate::safe_file::atomic_write(&self.path, text.as_bytes()) {
             eprintln!("No se pudieron guardar los estilos: {e}");
         }
     }
@@ -231,20 +233,6 @@ impl StyleStore {
         }
         Ok(())
     }
-}
-pub(crate) fn atomic_write(path: &Path, text: &str) -> std::io::Result<()> {
-    if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = PathBuf::from(format!("{}.tmp", path.display()));
-    let result = (|| {
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(&tmp, path)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
 }
 pub struct WindowPlacer {
     pub system: Arc<dyn WindowSystem>,
@@ -312,20 +300,29 @@ impl WindowPlacer {
         let Some(r) = self.styles.lock().unwrap().forget(h) else {
             return Ok(false);
         };
-        self.system.set_style(h, r.original_style)?;
+        let pid = self.system.process_id_of(h);
+        if pid == 0
+            || pid != r.process_id
+            || r.process_start_ticks == 0
+            || self.system.start_ticks_of(pid) != r.process_start_ticks
+        {
+            return Ok(false);
+        }
+        let mask = win32::BORDERLESS_STYLE_MASK;
+        let restored = (self.system.get_style(h) & !mask) | (r.original_style & mask);
+        self.system.set_style(h, restored)?;
         self.system.apply_frame_change(h)?;
         Ok(true)
     }
     pub fn revert_all(&self) -> Result<usize> {
         let records = self.styles.lock().unwrap().all();
         let mut restored = 0;
-        let mut changed = false;
+        let changed = !records.is_empty();
         for r in records {
             if self.revert(r.handle)? {
                 restored += 1;
-                changed = true;
             } else if !self.system.is_window(r.handle) {
-                changed |= self.styles.lock().unwrap().forget(r.handle).is_some();
+                self.styles.lock().unwrap().forget(r.handle);
             }
         }
         if changed {
@@ -380,6 +377,12 @@ impl BoundedWindowSystem {
     }
 }
 impl WindowSystem for BoundedWindowSystem {
+    fn process_id_of(&self, h: isize) -> u32 {
+        self.inner.process_id_of(h)
+    }
+    fn start_ticks_of(&self, pid: u32) -> i64 {
+        self.inner.start_ticks_of(pid)
+    }
     fn is_window(&self, h: isize) -> bool {
         self.inner.is_window(h)
     }
