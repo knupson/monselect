@@ -106,3 +106,31 @@ fn atomic_write_replaces_a_hardlink_without_modifying_its_destination() {
     assert_eq!(b"intacto", fs::read(original).unwrap().as_slice());
     assert_eq!(b"nuevo", fs::read(link).unwrap().as_slice());
 }
+
+#[test]
+fn remove_file_deletes_a_normal_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("normal.log");
+    fs::write(&path, b"contenido").unwrap();
+    safe_file::remove_file(&path).unwrap();
+    assert!(!path.exists());
+    assert_eq!(0, fs::read_dir(dir.path()).unwrap().count());
+}
+
+#[cfg(windows)]
+#[test]
+fn remove_file_refuses_a_symlink() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("original");
+    let link = dir.path().join("enlace.log");
+    fs::write(&original, b"intacto").unwrap();
+    if !symlink_file(&original, &link) {
+        return;
+    }
+    assert_eq!(
+        std::io::ErrorKind::PermissionDenied,
+        safe_file::remove_file(&link).unwrap_err().kind()
+    );
+    assert_eq!(b"intacto", fs::read(original).unwrap().as_slice());
+    assert!(fs::symlink_metadata(link).unwrap().file_type().is_symlink());
+}

@@ -178,26 +178,15 @@ impl WindowSystem for FakeWinSys {
 }
 
 #[test]
-fn notepad_fallback_resolves_an_absolute_system_executable() {
-    let exe = crate::config_opener::system_notepad_path().unwrap();
-    assert!(exe.is_absolute());
-    assert_eq!(Some(std::ffi::OsStr::new("notepad.exe")), exe.file_name());
-    assert!(exe.is_file());
-}
-
-#[test]
-fn notepad_fallback_quotes_paths_and_rejects_relative_paths_and_nul() {
-    let exe = Path::new(r"C:\Windows\System32\notepad.exe");
-    let file = Path::new(r"C:\Users\Usuario de prueba\rules.yaml");
-    let command = crate::config_opener::notepad_command_line(exe, file).unwrap();
-    assert_eq!(Some(&0), command.last());
+fn config_open_failure_warning_explains_elevation_and_includes_full_path() {
+    let path = Path::new(r"C:\Users\Usuario de prueba\AppData\Roaming\MonSelect\rules.yaml");
     assert_eq!(
-        r#""C:\Windows\System32\notepad.exe" "C:\Users\Usuario de prueba\rules.yaml""#,
-        String::from_utf16(&command[..command.len() - 1]).unwrap()
+        format!(
+            "No se pudo abrir la configuración sin elevación. Abrí este archivo manualmente: {}",
+            path.display()
+        ),
+        crate::config_opener::open_failure_message(path)
     );
-    assert!(crate::config_opener::notepad_command_line(Path::new("notepad.exe"), file).is_err());
-    assert!(crate::config_opener::notepad_command_line(exe, Path::new("rules.yaml")).is_err());
-    assert!(crate::config_opener::notepad_command_line(exe, Path::new("C:\\nul\0.yaml")).is_err());
 }
 
 #[test]

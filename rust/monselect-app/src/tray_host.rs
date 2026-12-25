@@ -347,7 +347,7 @@ fn handle_menu_event(controller: &Arc<TrayController>, menu_id: &str) {
                 boot.engine().apply_all(handles, boot.cancellation());
             });
         }
-        MENU_OPEN_CONFIG => open_config_file(&controller.bootstrap().paths().rules()),
+        MENU_OPEN_CONFIG => open_config_file(&controller.bootstrap().paths().rules(), controller),
         MENU_RELOAD_CONFIG => controller.bootstrap().reload_config(),
         MENU_REVERT_BORDERLESS => {
             let boot = controller.bootstrap().clone();
@@ -364,8 +364,8 @@ fn handle_menu_event(controller: &Arc<TrayController>, menu_id: &str) {
     }
 }
 
-pub fn open_config_file(path: &Path) {
-    crate::config_opener::open(path);
+pub fn open_config_file(path: &Path, controller: &Arc<TrayController>) {
+    crate::config_opener::open(path, controller);
 }
 
 fn current_tooltip(bootstrap: &Bootstrap) -> String {

@@ -1,19 +1,11 @@
-use std::{
-    ffi::OsString,
-    os::windows::ffi::{OsStrExt, OsStringExt},
-    path::{Path, PathBuf},
-};
+use crate::tray_host::{TrayController, UiCommand};
+use std::{os::windows::ffi::OsStrExt, path::Path, sync::Arc};
 use windows::{
     Win32::{
-        Foundation::CloseHandle,
         System::{
             Com::{
                 CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
                 CoUninitialize, IServiceProvider,
-            },
-            SystemInformation::GetSystemDirectoryW,
-            Threading::{
-                CreateProcessW, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTUPINFOW,
             },
             Variant::VARIANT,
         },
@@ -22,30 +14,34 @@ use windows::{
             SID_STopLevelBrowser, SVGIO_BACKGROUND, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellWindows,
         },
     },
-    core::{BSTR, Interface, PCWSTR, PWSTR},
+    core::{BSTR, Interface},
 };
 
-pub fn open(path: &Path) {
+pub fn open(path: &Path, controller: &Arc<TrayController>) {
     let worker_path = path.to_owned();
+    let worker_controller = controller.clone();
     // El hilo del tray puede usar otro apartamento. Los objetos COM se crean,
     // utilizan y liberan exclusivamente en este STA.
     if let Err(e) = std::thread::Builder::new()
         .name("MonSelect.OpenConfig".into())
         .spawn(move || {
-            let path = worker_path;
-            if let Err(e) = open_in_desktop_shell(&path) {
+            if let Err(e) = open_in_desktop_shell(&worker_path) {
                 eprintln!("No se pudo abrir la configuración desde el shell del escritorio: {e}");
-                if let Err(e) = open_in_notepad(&path) {
-                    eprintln!("No se pudo abrir la configuración con el Bloc de notas: {e}");
-                }
+                worker_controller.send(UiCommand::Warning(open_failure_message(&worker_path)));
             }
         })
     {
         eprintln!("No se pudo crear el hilo para abrir la configuración: {e}");
-        if let Err(e) = open_in_notepad(path) {
-            eprintln!("No se pudo abrir la configuración con el Bloc de notas: {e}");
-        }
+        controller.send(UiCommand::Warning(open_failure_message(path)));
     }
+}
+
+pub(crate) fn open_failure_message(path: &Path) -> String {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    format!(
+        "No se pudo abrir la configuración sin elevación. Abrí este archivo manualmente: {}",
+        path.display()
+    )
 }
 
 struct Apartment;
@@ -87,91 +83,4 @@ fn open_in_desktop_shell(path: &Path) -> windows::core::Result<()> {
             &VARIANT::from(1i32),
         )
     }
-}
-
-pub(crate) fn system_notepad_path() -> std::io::Result<PathBuf> {
-    let mut buffer = vec![0u16; 260];
-    loop {
-        let len = unsafe { GetSystemDirectoryW(Some(&mut buffer)) } as usize;
-        if len == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        if len >= buffer.len() {
-            buffer.resize(len + 1, 0);
-            continue;
-        }
-        let path = PathBuf::from(OsString::from_wide(&buffer[..len])).join("notepad.exe");
-        if !path.is_absolute() {
-            return Err(std::io::Error::other(
-                "El directorio del sistema no es absoluto",
-            ));
-        }
-        return Ok(path);
-    }
-}
-
-// Reglas de argumentos de CreateProcess/CommandLineToArgvW, sin pasar por cmd.exe.
-pub(crate) fn notepad_command_line(exe: &Path, file: &Path) -> std::io::Result<Vec<u16>> {
-    if !exe.is_absolute() || !file.is_absolute() {
-        return Err(std::io::Error::other("Se requieren rutas absolutas"));
-    }
-    let mut command = Vec::new();
-    for (index, path) in [exe, file].iter().enumerate() {
-        if index != 0 {
-            command.push(b' ' as u16);
-        }
-        command.push(b'"' as u16);
-        let mut slashes = 0;
-        for unit in path.as_os_str().encode_wide() {
-            if unit == 0 {
-                return Err(std::io::Error::other("La ruta contiene NUL"));
-            }
-            if unit == b'\\' as u16 {
-                slashes += 1;
-                continue;
-            }
-            command.extend(std::iter::repeat_n(
-                b'\\' as u16,
-                slashes * if unit == b'"' as u16 { 2 } else { 1 },
-            ));
-            slashes = 0;
-            if unit == b'"' as u16 {
-                command.push(b'\\' as u16);
-            }
-            command.push(unit);
-        }
-        command.extend(std::iter::repeat_n(b'\\' as u16, slashes * 2));
-        command.push(b'"' as u16);
-    }
-    command.push(0);
-    Ok(command)
-}
-
-fn open_in_notepad(path: &Path) -> std::io::Result<()> {
-    let exe = system_notepad_path()?;
-    let mut command = notepad_command_line(&exe, path)?;
-    let application: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
-    let startup = STARTUPINFOW {
-        cb: std::mem::size_of::<STARTUPINFOW>() as u32,
-        ..Default::default()
-    };
-    let mut process = PROCESS_INFORMATION::default();
-    unsafe {
-        CreateProcessW(
-            PCWSTR(application.as_ptr()),
-            Some(PWSTR(command.as_mut_ptr())),
-            None,
-            None,
-            false,
-            PROCESS_CREATION_FLAGS(0),
-            None,
-            None,
-            &startup,
-            &mut process,
-        )
-        .map_err(std::io::Error::other)?;
-        let _ = CloseHandle(process.hThread);
-        let _ = CloseHandle(process.hProcess);
-    }
-    Ok(())
 }
