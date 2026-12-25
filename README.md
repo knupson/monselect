@@ -6,12 +6,12 @@ Windows no permite configurar esto. Sólo tiene una heurística de "recordar la 
 
 ## Instalación
 
-Descargá `MonSelect.App.exe` de la [última release](https://github.com/knupson/MonSelect/releases), dejalo donde quieras y ejecutalo. No necesita instalador ni tener .NET instalado.
+MonSelect está escrito en Rust (`rust/`). La versión Rust todavía no tiene release publicada: compilala (ver [Compilar](#compilar)) y dejá `MonSelect.exe` donde quieras. No necesita instalador ni runtime. Las releases viejas (`MonSelect.App.exe`) son la versión C#, que queda en `src/` como referencia.
 
 Para que arranque con Windows:
 
 ```
-MonSelect.App.exe --install-autostart
+MonSelect.exe --install-autostart
 ```
 
 Registra una tarea programada al iniciar sesión, con privilegios elevados — sin eso no puede mover ventanas de aplicaciones que corren como administrador. Se revierte con `--uninstall-autostart`.
@@ -21,7 +21,7 @@ Registra una tarea programada al iniciar sesión, con privilegios elevados — s
 Al arrancar aparece un icono en la bandeja. Desde ahí se abre la ventana de gestión, o directamente:
 
 ```
-MonSelect.App.exe --gui
+MonSelect.exe --gui
 ```
 
 **Para crear una regla:** en *Ventanas abiertas*, elegí la aplicación, acomodá su ventana donde la querés, y confirmá. La regla se escribe desde donde quedó.
@@ -108,7 +108,21 @@ Algunas aplicaciones dibujan su propio borde de 1px dentro de su ventana, y eso 
 
 ## Compilar
 
-Requiere el SDK de .NET 10.
+Requiere Rust estable con el target `x86_64-pc-windows-msvc` y las Build Tools de Visual Studio (C++).
+
+```
+cd rust
+cargo test
+cargo build --release -p monselect-app
+```
+
+El ejecutable queda en `rust/target/release/monselect-app.exe`; renombralo a `MonSelect.exe`.
+
+Si `--gui` se lanza con MonSelect ya corriendo, abre la ventana de la instancia que está en la bandeja. MonSelect Rust no arranca si está corriendo la versión C# (`MonSelect.App.exe`).
+
+### Versión C# (referencia)
+
+`src/` y `tests/` son la versión anterior en C#. `rust/parity.ps1` corre el motor de las dos sobre las ventanas abiertas sin mover nada y compara qué haría cada una.
 
 ```
 dotnet test
@@ -135,6 +149,6 @@ El ejecutable **no está firmado**, así que Windows SmartScreen lo va a marcar 
 
 MIT — ver [`LICENSE`](LICENSE).
 
-El ejecutable publicado es autocontenido e incluye el runtime de .NET y YamlDotNet, ambos MIT. Sus avisos de copyright están en [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
+[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) cubre la versión C# (runtime de .NET y YamlDotNet, ambos MIT). Las dependencias de la versión Rust están en `rust/Cargo.lock`; sus avisos todavía no están reunidos en ese archivo.
 
 Sin garantía de ningún tipo, como dice la licencia. Es una herramienta que manipula ventanas de otros programas; probala con algo que no te importe antes de confiarle tu escritorio de trabajo.
